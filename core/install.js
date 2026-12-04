@@ -39,6 +39,7 @@ function installRuntime(srcRoot) {
   if (!same) fs.writeFileSync(path.join(BIN, 'store.js'), text);
   copyDir(path.join(srcRoot, 'core'), path.join(BIN, 'core'));
   copyDir(path.join(srcRoot, 'hooks'), path.join(BIN, 'hooks'));
+  try { copyDir(path.join(srcRoot, 'statusline'), path.join(BIN, 'statusline')); } catch { /* optional */ }
   try {
     fs.mkdirSync(path.join(BIN, 'launcher'), { recursive: true });
     fs.copyFileSync(path.join(srcRoot, 'launcher', 'claude-multi.ps1'), path.join(BIN, 'launcher', 'claude-multi.ps1'));
@@ -72,7 +73,7 @@ function hooksStatus() {
   let s;
   try { s = JSON.parse(fs.readFileSync(SETTINGS, 'utf8')); } catch (e) { return { ok: false, error: e.message, missing: EVENTS }; }
   const missing = EVENTS.filter((e) => !hasOurHook((s.hooks || {})[e]));
-  return { ok: missing.length === 0, missing, cleanupPeriodDays: s.cleanupPeriodDays };
+  return { ok: missing.length === 0, missing, cleanupPeriodDays: s.cleanupPeriodDays, statusLine: !!s.statusLine };
 }
 
 // Adds our hooks beside whatever is already there. Never removes or reorders anything.
@@ -86,6 +87,12 @@ function installHooks() {
     s.hooks[e] = s.hooks[e] || [];
     s.hooks[e].push({ hooks: [{ type: 'command', command: HOOK_COMMAND, timeout: 30 }] });
     changes.push(`added ${e} hook`);
+  }
+  // The status line shows model, folder and plan usage in terminal sessions, and
+  // saves the usage figures for the builder failsafe. An existing one is left alone.
+  if (!s.statusLine) {
+    s.statusLine = { type: 'command', command: `node "${path.join(BIN, 'statusline', 'statusline.js').replace(/\\/g, '/')}"` };
+    changes.push('added status line');
   }
   if (s.cleanupPeriodDays === undefined) {
     s.cleanupPeriodDays = KEEP_DAYS;

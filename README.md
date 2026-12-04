@@ -122,9 +122,30 @@ Then run **Developer: Reload Window** in windows that are already open.
 - **Waiting for builders:** a session that still expects reports can defer. It is asked again after 5 more points, and at 90% it hands off anyway.
 - **The replacement** opens as a Claude tab named `Prefix-Model-date`, reads the handoff, and waits for your go-ahead. The old tab stays open.
 
-## Builder jobs
+## Builder sessions
 
-A planner runs `node "%USERPROFILE%\.claude-multi\bin\hooks\cm.js" job-new <topic>` to get a job folder, writes the builder's handoff there, and marks it finished with `job-status <folder> done`. Jobs are listed in the ledger.
+A planner session can ask for a throwaway builder session for one job, so you do not have to open and name builders by hand.
+
+1. The planner runs `cm.js job-new <topic>` and writes the builder's instructions to the job folder's `handoff.md`.
+2. The planner runs `cm.js job-start <folder>`. The extension asks you to approve, then opens the builder as a terminal in that project's VS Code window: Sonnet by default, named `Prefix-Model-topic`, in its own git worktree, with a first prompt that points at the handoff.
+3. The builder works, writes `report.md` in the job folder, and messages the planner. You can watch it and type to it in its terminal.
+4. After review the planner runs `cm.js job-status <folder> done`, which closes the builder's terminal. Its branch and worktree stay.
+
+`cm.js` is `%USERPROFILE%\.claude-multi\bin\hooks\cm.js`. Jobs and their status are listed in the ledger.
+
+**Approval.** A session cannot approve its own builder. Each start shows a dialog with the planner, job, model, permission mode and folder. **Claude Multi: Auto-Approve Builder Sessions...** lets starts through without the dialog for 1, 4 or 8 hours, or until you turn it off. This covers every permission mode, including bypass. The allowance is kept in VS Code's own storage, not in a file a session edits.
+
+**Failsafes.** While auto-approve is on, a start goes back to the dialog when any of these is true:
+
+- 5-hour usage is at 80% or more, or 7-day usage at 90% or more
+- 3 builders are already running, or 5 were started in the last 10 minutes
+- the VS Code window is running as administrator
+
+A builder running for 90 minutes brings up a notice with **Keep Running**, **Show It** and **Close It**. **Claude Multi: Stop All Builders** closes every builder in every window and turns auto-approve off. The limits are under `builders` in the config file.
+
+Usage figures come from the status line the installer adds to Claude's settings; it runs in terminal sessions, which includes builders. Until one has reported, usage is unknown and the usage failsafe does not apply.
+
+This is a guard against builders starting unnoticed, not a security boundary: a session that runs commands without asking could start Claude directly.
 
 ## Launcher (outside VS Code)
 

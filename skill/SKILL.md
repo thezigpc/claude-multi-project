@@ -38,13 +38,26 @@ If builders or other sessions still owe you a report and the hook asked for the 
 
 ## Builder jobs
 
-When you plan work for a builder session:
+A builder is a throwaway session started for one job and closed afterwards. Do not rely on a standing builder session.
 
 1. `job-new <topic>` creates `<project>/.claude-archive/jobs/<date>_<topic>/` and prints the paths.
-2. Write the builder's instructions to that folder's `handoff.md`. Tell the builder to work on a branch, not to push or release, and to write `report.md` in the same folder and report back to you.
-3. After you have reviewed the work, run `job-status <folder> done` (or another status such as `rejected`).
+2. Write the builder's instructions to that folder's `handoff.md`. Use absolute paths in it: the builder usually works in its own git worktree, where `.claude-archive` does not exist. Say what to build, which branch name to use, how to test, and what is out of scope.
+3. `job-start <folder>` asks the extension to open the builder: a new terminal session in this project's VS Code window, named `<Prefix>-<Model>-<topic>`, with a first prompt that points at the handoff. Options: `--model sonnet` (default), `--mode acceptEdits` (default; others: `manual`, `auto`, `plan`, `dontAsk`, `bypassPermissions`), `--no-worktree` to work in the project folder itself.
+4. The command waits about a minute and prints one of three results:
+   - **Builder started**: wait for its message. It writes `report.md` in the job folder and messages you by name. Reach it with ListAgents and SendMessage under the printed name.
+   - **Waiting for the user's approval**: a dialog is open in VS Code. Do not send another `job-start`. Carry on with other work and check `builder-status` later.
+   - **Builder NOT started**: the user declined, or it failed. Do not retry unless the user asks. Tell the user, and offer to do the job yourself or with a subagent (Agent tool).
+5. Review the builder's branch and report. For changes, message the builder; it keeps its context until closed.
+6. `job-status <folder> done` (or `rejected`, `cancelled`) records the outcome and closes the builder session. Its worktree and branch stay for you to merge or remove.
 
-Use this in place of `HANDOFF-<topic>.local.md` files in the repo root.
+`builder-status` lists this project's builders and whether each report is written.
+
+Rules:
+- You cannot approve a builder yourself. Starting one is the user's decision: a dialog, or an allowance they turned on. Never look for a way around a refusal.
+- Ask for `bypassPermissions` only when the job needs it and say why in the handoff; the user sees the mode before approving.
+- One builder per job. Start separate jobs for separate pieces of work.
+
+Use job folders in place of `HANDOFF-<topic>.local.md` files in the repo root.
 
 ## Session names
 

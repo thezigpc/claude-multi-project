@@ -112,6 +112,7 @@ function heartbeat() {
     store.writeHeartbeat({
       id: windowId,
       pid: process.pid,
+      version: extVersion,
       name: vscode.workspace.name || '(no folder)',
       folders: fs,
       claudeTabs: tabs,
@@ -128,7 +129,13 @@ function checkRequests() {
   if (!req) return;
   if (req.action === 'openClaude') ensureClaude('request', true);
   else if (req.action === 'newSession') startNewSession(req);
+  else if (req.action === 'startBuilder' && builders) builders.start(req.id);
+  else if (req.action === 'closeBuilder' && builders) builders.close(req);
+  setTimeout(checkRequests, 200); // more may be queued
 }
+
+let builders = null; // set in activate
+let extVersion = '';
 
 // Open a brand-new Claude tab with a first prompt (used for the session that takes
 // over after a handoff). The hook names it from the reserved name on its first reply.
@@ -332,7 +339,7 @@ function dashboardData(state) {
       auto: !!(s.cwd && store.isHandoffProject(cfg, s.cwd)), over: (s.contextPct || 0) >= threshold
     }))
     .sort((a, b) => b.pct - a.pct);
-  return { windows, closedAuto, groups, sessions, threshold, backupRoot: cfg.backupRoot, now: Date.now(), configError: store.lastConfigError };
+  return { windows, closedAuto, groups, sessions, threshold, builders: builders ? builders.summary() : null, backupRoot: cfg.backupRoot, now: Date.now(), configError: store.lastConfigError };
 }
 
 function showDashboard(ctx, state, actions) {
@@ -348,6 +355,8 @@ function showDashboard(ctx, state, actions) {
       else if (m.cmd === 'claude') await actions.openProject(m.path, true);
       else if (m.cmd === 'auto') { store.setAuto(m.path, m.on); actions.refreshAll(); }
       else if (m.cmd === 'openGroup') await actions.openGroup(m.name);
+      else if (m.cmd === 'stopBuilders') await vscode.commands.executeCommand('claudeMulti.stopAllBuilders');
+      else if (m.cmd === 'autoApprove') await vscode.commands.executeCommand('claudeMulti.builderAutoApprove');
       else if (m.cmd === 'ready') postDashboard(state);
     } catch (e) { vscode.window.showErrorMessage(`Claude Multi: ${e.message}`); }
   });
@@ -397,6 +406,10 @@ function dashboardHtml(nonce, csp) {
 <h2>Sessions active in the last 24 hours</h2>
 <div class="sub" id="sessnote"></div>
 <table><thead><tr><th>Session</th><th>Project</th><th>Model</th><th>Context</th><th>Handoff</th><th>Last reply</th></tr></thead><tbody id="sessions"></tbody></table>
+<h2>Builders</h2>
+<div class="sub" id="buildnote"></div>
+<div style="margin-bottom:8px"><button data-act="autoApprove">Auto-approve...</button><button data-act="stopBuilders">Stop all builders</button></div>
+<table><thead><tr><th>Builder</th><th>Project</th><th>Job</th><th>Model / mode</th><th>Status</th><th>Report</th></tr></thead><tbody id="builders"></tbody></table>
 <h2>Auto-open projects not running</h2>
 <div id="closed"></div>
 <h2>Groups</h2>
@@ -430,6 +443,20 @@ function render(d) {
     '<td><span class="pill ' + (s.over ? 'warn' : 'ok') + '">' + s.pct + '%</span> <span class="muted">' + Math.round(s.tokens / 1000) + 'k tokens</span></td>' +
     '<td>' + hand(s) + '</td><td class="muted">' + ago(s.updated, d.now) + '</td></tr>'
   ).join('') : '<tr><td colspan="6" class="muted">No sessions have reported yet. They appear after their next reply.</td></tr>';
+  const b = d.builders;
+  if (b) {
+    const use = b.usage.known ? 'Usage: 5-hour ' + (b.usage.five === null ? '?' : Math.round(b.usage.five) + '%') + ', 7-day ' + (b.usage.seven === null ? '?' : Math.round(b.usage.seven) + '%') + '.' : 'Usage not known yet (it is reported by terminal sessions).';
+    document.getElementById('buildnote').innerHTML = 'Auto-approve: <b>' + esc(b.autoApprove) + '</b>. ' +
+      (b.autoOn && b.paused.length ? '<span class="pill warn">paused: ' + esc(b.paused.join('; ')) + '</span> ' : '') +
+      (b.elevated ? '<span class="pill bad">VS Code is running as administrator: every start asks</span> ' : '') + esc(use);
+    const bst = (x) => x.status === 'running' ? '<span class="pill ok">running ' + ago(x.startedAt, d.now) + '</span>' + (x.approvedBy === 'auto' ? ' <span class="muted">auto-approved</span>' : '')
+      : x.status === 'pending' ? '<span class="pill warn">waiting for your approval</span>'
+      : x.status === 'refused' ? '<span class="pill bad">not started</span> <span class="muted">' + esc(x.reason) + '</span>'
+      : '<span class="muted">closed</span>';
+    document.getElementById('builders').innerHTML = b.list.length ? b.list.map(x =>
+      '<tr><td><b>' + esc(x.name) + '</b></td><td>' + esc(x.project) + '</td><td>' + esc(x.topic) + '</td><td>' + esc(x.model) + ' <span class="muted">' + esc(x.mode) + '</span></td><td>' + bst(x) + '</td><td>' + (x.report ? '✓' : '') + '</td></tr>'
+    ).join('') : '<tr><td colspan="6" class="muted">No builders in the last 24 hours.</td></tr>';
+  }
   document.getElementById('closed').innerHTML = d.closedAuto.length ? '<table><tbody>' + d.closedAuto.map(p =>
     '<tr><td><b>' + esc(p.name) + '</b></td><td class="path">' + esc(p.path) + '</td><td><button class="primary" data-claude="' + esc(p.path) + '">Open with Claude</button></td></tr>').join('') + '</tbody></table>'
     : '<div class="muted">Every auto-open project is running.</div>';
@@ -444,6 +471,7 @@ document.addEventListener('click', (e) => {
   if (b.dataset.focus) vscode.postMessage({ cmd: 'focus', path: b.dataset.focus });
   if (b.dataset.claude) vscode.postMessage({ cmd: 'claude', path: b.dataset.claude });
   if (b.dataset.group) vscode.postMessage({ cmd: 'openGroup', name: b.dataset.group });
+  if (b.dataset.act) vscode.postMessage({ cmd: b.dataset.act });
 });
 document.addEventListener('change', (e) => {
   const c = e.target; if (c.dataset && c.dataset.auto) vscode.postMessage({ cmd: 'auto', path: c.dataset.auto, on: c.checked });
@@ -459,7 +487,9 @@ function activate(ctx) {
   log = vscode.window.createOutputChannel('Claude Multi');
   ctx.subscriptions.push(log);
 
+  extVersion = ctx.extension.packageJSON.version;
   const state = new State();
+  builders = require('./builders').create(ctx, info, () => { try { postDashboard(state); } catch { /* not open */ } });
   const projects = new ProjectsProvider(state);
   const groups = new GroupsProvider(state);
   const sessionsView = new SessionsProvider(state);
@@ -474,6 +504,10 @@ function activate(ctx) {
     install.installCommand();
     install.installSkill(ctx.extensionPath);
     const hs = install.hooksStatus();
+    if (hs.ok && !hs.statusLine) {
+      // Hooks were accepted earlier; an update added the status line (usage for the builder failsafe).
+      try { info(`Settings: ${install.installHooks().join('; ')}`); } catch (e) { info(`Status line install failed: ${e.message}`); }
+    }
     if (!hs.ok) {
       info(`Claude hooks missing: ${hs.missing.join(', ')}${hs.error ? ` (${hs.error})` : ''}`);
       vscode.window.showWarningMessage(
@@ -722,6 +756,13 @@ function activate(ctx) {
       : 'Claude Multi: hooks are already installed.');
   });
 
+  cmd('claudeMulti.builderAutoApprove', () => builders.chooseAutoApprove());
+  cmd('claudeMulti.stopAllBuilders', async () => {
+    const ok = await vscode.window.showWarningMessage(
+      'Close every builder session in every VS Code window and turn auto-approve off?', { modal: true }, 'Stop All Builders');
+    if (ok === 'Stop All Builders') await builders.stopAll();
+  });
+
   // ----- updates from the GitHub repository -----
   // One check a day for the whole PC (shared stamp file), one prompt a day, and
   // only in the window you are looking at. Nothing installs without a click.
@@ -823,6 +864,7 @@ function activate(ctx) {
       sessionsView.refresh(); // context levels move while sessions work
       postDashboard(state);
     }
+    if (sessionTick % 20 === 0) builders.checkLongRunning().catch(() => {});
   };
   const timer = setInterval(tick, POLL_MS);
   ctx.subscriptions.push({ dispose: () => clearInterval(timer) });

@@ -29,7 +29,20 @@ function shouldArchive(cwd) {
 function projectRootFor(cwd) {
   let dir = path.resolve(cwd);
   for (;;) {
-    if (fs.existsSync(path.join(dir, '.git'))) return dir;
+    const git = path.join(dir, '.git');
+    if (fs.existsSync(git)) {
+      // In a git worktree, .git is a file pointing into the main repository:
+      // "gitdir: <main>/.git/worktrees/<name>". Archive in the main repository,
+      // so nothing is lost when the worktree is removed.
+      try {
+        if (fs.statSync(git).isFile()) {
+          const m = /^gitdir:\s*(.+)$/m.exec(fs.readFileSync(git, 'utf8'));
+          const i = m ? m[1].trim().replace(/\\/g, '/').lastIndexOf('/.git/worktrees/') : -1;
+          if (i > 0) return path.resolve(m[1].trim().replace(/\\/g, '/').slice(0, i));
+        }
+      } catch { /* fall through */ }
+      return dir;
+    }
     const up = path.dirname(dir);
     if (up === dir) return path.resolve(cwd);
     dir = up;

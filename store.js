@@ -267,17 +267,63 @@ function writeRequest(p, action = 'openClaude') {
   writeJson(path.join(REQ_DIR, `${keyOf(p)}.json`), { action, path: p, at: Date.now() });
 }
 
-// Returns the pending request for any of these folders (and deletes it), or null.
+// A request that must not overwrite another one for the same folder (builder starts).
+function queueRequest(p, req) {
+  ensureDirs();
+  const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+  writeJson(path.join(REQ_DIR, `${keyOf(p)}.${id}.json`), { ...req, id, path: p, at: Date.now() });
+  return id;
+}
+
+// Returns one pending request for any of these folders (and deletes it), or null.
+// Files are <key>.json (latest wins) or <key>.<id>.json (queued).
 function takeRequest(folders) {
+  let names = [];
+  try { names = fs.readdirSync(REQ_DIR).sort(); } catch { return null; }
   for (const p of folders) {
-    const file = path.join(REQ_DIR, `${keyOf(p)}.json`);
-    if (!fs.existsSync(file)) continue;
-    let req = null;
-    try { req = readJson(file); } catch { /* corrupt: drop it */ }
-    try { fs.unlinkSync(file); } catch { continue; } // another window took it
-    if (req && Date.now() - (req.at || 0) < REQUEST_MAX_AGE_MS) return req;
+    const key = keyOf(p);
+    for (const n of names) {
+      if (n !== `${key}.json` && !(n.startsWith(`${key}.`) && n.endsWith('.json'))) continue;
+      const file = path.join(REQ_DIR, n);
+      let req = null;
+      try { req = readJson(file); } catch { /* corrupt: drop it */ }
+      try { fs.unlinkSync(file); } catch { continue; } // another window took it
+      const maxAge = req && req.ttlMs ? req.ttlMs : REQUEST_MAX_AGE_MS;
+      if (req && Date.now() - (req.at || 0) < maxAge) return req;
+    }
   }
   return null;
+}
+
+// Builder sessions the extension started: one record each.
+const BUILD_DIR = path.join(ROOT, 'builders');
+
+function builderFile(id) { return path.join(BUILD_DIR, `${id}.json`); }
+
+function writeBuilder(b) {
+  fs.mkdirSync(BUILD_DIR, { recursive: true });
+  writeJson(builderFile(b.id), b);
+}
+
+function readBuilder(id) {
+  try { return readJson(builderFile(id)); } catch { return null; }
+}
+
+function readBuilders() {
+  let files = [];
+  try { files = fs.readdirSync(BUILD_DIR).filter((f) => f.endsWith('.json')); } catch { return []; }
+  const out = [];
+  for (const f of files) { try { out.push(readJson(path.join(BUILD_DIR, f))); } catch { /* skip */ } }
+  return out.sort((a, b) => (b.requestedAt || 0) - (a.requestedAt || 0));
+}
+
+// Plan usage saved by the status line script, or null when unknown or stale.
+function readUsage() {
+  try {
+    const u = readJson(path.join(ROOT, 'usage.json'));
+    if (!u.updated || Date.now() - u.updated > 30 * 60 * 1000) return null;
+    return u;
+  } catch { return null; }
 }
 
 module.exports = {
@@ -288,6 +334,7 @@ module.exports = {
   normalize, keyOf, samePath,
   readConfig, updateConfig, isAuto, setAuto, discoverProjects,
   writeHeartbeat, removeHeartbeat, readHeartbeats, windowFor,
-  writeRequest, takeRequest,
+  writeRequest, queueRequest, takeRequest,
+  writeBuilder, readBuilder, readBuilders, readUsage,
   get lastConfigError() { return lastConfigError; }
 };
