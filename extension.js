@@ -131,6 +131,13 @@ function checkRequests() {
   else if (req.action === 'newSession') startNewSession(req);
   else if (req.action === 'startBuilder' && builders) builders.start(req.id);
   else if (req.action === 'closeBuilder' && builders) builders.close(req);
+  else if (req.action === 'builderMessage' && builders) builders.message(req);
+  else if (req.action === 'reloadWindow') {
+    // Lets a script reload this window, e.g. to load a newly installed version.
+    info('Reload requested by file.');
+    setTimeout(() => vscode.commands.executeCommand('workbench.action.reloadWindow'), 500);
+    return;
+  }
   setTimeout(checkRequests, 200); // more may be queued
 }
 
@@ -355,6 +362,7 @@ function showDashboard(ctx, state, actions) {
       else if (m.cmd === 'claude') await actions.openProject(m.path, true);
       else if (m.cmd === 'auto') { store.setAuto(m.path, m.on); actions.refreshAll(); }
       else if (m.cmd === 'openGroup') await actions.openGroup(m.name);
+      else if (m.cmd === 'viewBuilder' && builders) builders.openViewer(m.id);
       else if (m.cmd === 'stopBuilders') await vscode.commands.executeCommand('claudeMulti.stopAllBuilders');
       else if (m.cmd === 'autoApprove') await vscode.commands.executeCommand('claudeMulti.builderAutoApprove');
       else if (m.cmd === 'ready') postDashboard(state);
@@ -449,13 +457,14 @@ function render(d) {
     document.getElementById('buildnote').innerHTML = 'Auto-approve: <b>' + esc(b.autoApprove) + '</b>. ' +
       (b.autoOn && b.paused.length ? '<span class="pill warn">paused: ' + esc(b.paused.join('; ')) + '</span> ' : '') +
       (b.elevated ? '<span class="pill bad">VS Code is running as administrator: every start asks</span> ' : '') + esc(use);
-    const bst = (x) => x.status === 'running' ? '<span class="pill ok">running ' + ago(x.startedAt, d.now) + '</span>' + (x.approvedBy === 'auto' ? ' <span class="muted">auto-approved</span>' : '')
+    const bst = (x) => x.status === 'running' ? '<span class="pill warn">working ' + ago(x.turnStartedAt || x.startedAt, d.now) + '</span>' + (x.approvedBy === 'auto' ? ' <span class="muted">auto-approved</span>' : '')
+      : x.status === 'finished' ? '<span class="pill ok">finished, waiting</span>'
       : x.status === 'pending' ? '<span class="pill warn">waiting for your approval</span>'
       : x.status === 'refused' ? '<span class="pill bad">not started</span> <span class="muted">' + esc(x.reason) + '</span>'
-      : x.status === 'failed' ? '<span class="pill bad">failed</span> <span class="muted">' + esc(x.reason) + '</span>'
+      : x.status === 'failed' || x.status === 'interrupted' ? '<span class="pill bad">' + esc(x.status) + '</span> <span class="muted">' + esc(x.reason).slice(0, 120) + '</span>'
       : '<span class="muted">closed</span>';
     document.getElementById('builders').innerHTML = b.list.length ? b.list.map(x =>
-      '<tr><td><b>' + esc(x.name) + '</b></td><td>' + esc(x.project) + '</td><td>' + esc(x.topic) + '</td><td>' + esc(x.model) + ' <span class="muted">' + esc(x.mode) + '</span></td><td>' + bst(x) + '</td><td>' + (x.report ? '✓' : '') + '</td></tr>'
+      '<tr><td><b>' + esc(x.name) + '</b></td><td>' + esc(x.project) + '</td><td>' + esc(x.topic) + '</td><td>' + esc(x.model) + ' <span class="muted">' + esc(x.mode) + '</span></td><td>' + bst(x) + ' <span class="muted">$' + x.costUsd.toFixed(2) + '</span></td><td>' + (x.report ? '✓ ' : '') + (x.status === 'pending' || x.status === 'refused' ? '' : '<button data-view="' + esc(x.id) + '">View</button>') + '</td></tr>'
     ).join('') : '<tr><td colspan="6" class="muted">No builders in the last 24 hours.</td></tr>';
   }
   document.getElementById('closed').innerHTML = d.closedAuto.length ? '<table><tbody>' + d.closedAuto.map(p =>
@@ -473,6 +482,7 @@ document.addEventListener('click', (e) => {
   if (b.dataset.claude) vscode.postMessage({ cmd: 'claude', path: b.dataset.claude });
   if (b.dataset.group) vscode.postMessage({ cmd: 'openGroup', name: b.dataset.group });
   if (b.dataset.act) vscode.postMessage({ cmd: b.dataset.act });
+  if (b.dataset.view) vscode.postMessage({ cmd: 'viewBuilder', id: b.dataset.view });
 });
 document.addEventListener('change', (e) => {
   const c = e.target; if (c.dataset && c.dataset.auto) vscode.postMessage({ cmd: 'auto', path: c.dataset.auto, on: c.checked });
@@ -758,7 +768,39 @@ function activate(ctx) {
   });
 
   cmd('claudeMulti.builderAutoApprove', () => builders.chooseAutoApprove());
-  cmd('claudeMulti.setupTerminalClaude', () => builders.setupTerminalClaude());
+  cmd('claudeMulti.showBuilder', async () => {
+    const list = builders.summary().list;
+    if (!list.length) { vscode.window.showInformationMessage('No builders in the last 24 hours.'); return; }
+    const pick = await vscode.window.showQuickPick(
+      list.map((b) => ({ label: b.name, description: `${b.status} · ${b.project} · ${b.topic}`, id: b.id })), { placeHolder: 'Which builder?' });
+    if (pick) builders.openViewer(pick.id);
+  });
+
+  // Take a session out of the project's list. Its archive copy and ledger entry stay,
+  // and the original goes to a holding folder instead of being deleted.
+  cmd('claudeMulti.removeSession', async (item) => {
+    if (!item || !item.meta) return;
+    const m = item.meta;
+    const fsx = require('fs');
+    if (Date.now() - m.mtimeMs < 2 * 60 * 1000) {
+      vscode.window.showWarningMessage(`"${m.displayName}" was active in the last 2 minutes. Close its tab and wait a moment, then remove it.`);
+      return;
+    }
+    const ok = await vscode.window.showWarningMessage(
+      `Remove session "${m.displayName}" from this project?`,
+      { modal: true, detail: 'It disappears from Claude\'s session list and can no longer be resumed from there. Its transcript stays in the project archive and ledger, and the original is moved to a holding folder (not deleted), so it can be put back.' },
+      'Remove');
+    if (ok !== 'Remove') return;
+    try { archive.archiveSession({ transcriptPath: m.file, cwd: folders()[0] }); } catch (e) { info(`Archive before remove failed: ${e.message}`); }
+    const holding = path.join(store.ROOT, 'removed-sessions', path.basename(path.dirname(m.file)));
+    fsx.mkdirSync(holding, { recursive: true });
+    fsx.renameSync(m.file, path.join(holding, path.basename(m.file)));
+    const side = m.file.replace(/\.jsonl$/, ''); // folder Claude keeps beside some transcripts
+    if (fsx.existsSync(side)) { try { fsx.renameSync(side, path.join(holding, path.basename(side))); } catch { /* in use: leave it */ } }
+    metaCache.delete(m.file);
+    refreshAll();
+    vscode.window.showInformationMessage(`Removed "${m.displayName}". The original is in ${holding}.`);
+  });
   cmd('claudeMulti.stopAllBuilders', async () => {
     const ok = await vscode.window.showWarningMessage(
       'Close every builder session in every VS Code window and turn auto-approve off?', { modal: true }, 'Stop All Builders');

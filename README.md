@@ -126,12 +126,19 @@ Then run **Developer: Reload Window** in windows that are already open.
 
 A planner session can ask for a throwaway builder session for one job, so you do not have to open and name builders by hand.
 
+Builders run headless: the extension starts Claude Code in its non-interactive mode, in the background. There is no chat tab and no terminal, so no first-run setup or trust prompt gets in the way, and the model is the one that was asked for.
+
 1. The planner runs `cm.js job-new <topic>` and writes the builder's instructions to the job folder's `handoff.md`.
-2. The planner runs `cm.js job-start <folder>`. The extension asks you to approve, then opens the builder as a terminal in that project's VS Code window: Sonnet by default, named `Prefix-Model-topic`, in its own git worktree, with a first prompt that points at the handoff.
-3. The builder works, writes `report.md` in the job folder, and messages the planner. You can watch it and type to it in its terminal.
-4. After review the planner runs `cm.js job-status <folder> done`, which closes the builder's terminal. Its branch and worktree stay.
+2. The planner runs `cm.js job-start <folder>`. The extension asks you to approve, then starts the builder: Sonnet by default, named `Prefix-Model-topic`, in its own git worktree (`<project>\.claude\worktrees\<topic>`, branch `builder/<topic>`).
+3. The builder works, writes `report.md` in the job folder, and ends with a summary. The planner waits for that with `cm.js job-wait <folder>`.
+4. The planner reviews the work. It can send follow-ups with `cm.js job-send <folder> "<message>"`; the builder keeps its context.
+5. `cm.js job-status <folder> done` closes the builder. Its branch, worktree and transcript stay.
 
 `cm.js` is `%USERPROFILE%\.claude-multi\bin\hooks\cm.js`. Jobs and their status are listed in the ledger.
+
+**Watching a builder.** The dashboard lists builders with status and cost; **View** opens a panel showing each step as it happens, with a box to message the builder and a **Stop** button. **Claude Multi: Show a Builder...** opens the same panel. A builder started after you click **Allow** opens its panel by itself.
+
+**What a builder cannot do.** Nobody attends it, so it cannot ask a question or get an approval mid-job. In the default `auto` permission mode, Claude's safety classifier decides each command, and anything refused is reported in the builder's final reply. Reloading or closing the VS Code window stops the builders it is running; the planner is told, and `job-send` continues one from where it stopped.
 
 **Approval.** A session cannot approve its own builder. Each start shows a dialog with the planner, job, model, permission mode and folder. **Claude Multi: Auto-Approve Builder Sessions...** lets starts through without the dialog for 1, 4 or 8 hours, or until you turn it off. This covers every permission mode, including bypass. The allowance is kept in VS Code's own storage, not in a file a session edits.
 
@@ -141,11 +148,15 @@ A planner session can ask for a throwaway builder session for one job, so you do
 - 3 builders are already running, or 5 were started in the last 10 minutes
 - the VS Code window is running as administrator
 
-A builder running for 90 minutes brings up a notice with **Keep Running**, **Show It** and **Close It**. **Claude Multi: Stop All Builders** closes every builder in every window and turns auto-approve off. The limits are under `builders` in the config file.
+A builder that works for 90 minutes on one turn brings up a notice with **Keep Running**, **Show It** and **Stop It**. **Claude Multi: Stop All Builders** stops every builder in every window and turns auto-approve off. The limits, default model and default permission mode are under `builders` in the config file.
 
-Usage figures come from the status line the installer adds to Claude's settings; it runs in terminal sessions, which includes builders. Until one has reported, usage is unknown and the usage failsafe does not apply.
+Usage figures come from the status line the installer adds to Claude's settings, which runs only in terminal sessions. Until one has reported, usage is unknown and the usage failsafe does not apply.
 
 This is a guard against builders starting unnoticed, not a security boundary: a session that runs commands without asking could start Claude directly.
+
+## Removing a session
+
+In **Sessions in This Project**, right-click a session and choose **Remove Session...**. It leaves Claude's session list, its archive copy and ledger entry stay, and the original transcript is moved to `%USERPROFILE%\.claude-multi\removed-sessions` rather than deleted. Close the session's tab first.
 
 ## Launcher (outside VS Code)
 

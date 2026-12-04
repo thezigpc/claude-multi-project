@@ -3,7 +3,7 @@
   "displayName": "Claude Multi-Project",
   "description": "Auto-opens Claude Code in chosen projects, archives every session, hands off full sessions, and manages project windows, groups and a status dashboard.",
   "publisher": "claude-multi",
-  "version": "0.4.2",
+  "version": "0.5.0",
   "license": "MIT",
   "repository": { "type": "git", "url": "https://github.com/thezigpc/claude-multi-project.git" },
   "engines": { "vscode": "^1.90.0" },
@@ -95,7 +95,8 @@
       { "command": "claudeMulti.checkForUpdates", "title": "Check for Updates", "category": "Claude Multi" },
       { "command": "claudeMulti.builderAutoApprove", "title": "Auto-Approve Builder Sessions...", "category": "Claude Multi" },
       { "command": "claudeMulti.stopAllBuilders", "title": "Stop All Builders", "category": "Claude Multi" },
-      { "command": "claudeMulti.setupTerminalClaude", "title": "Run Terminal Claude First-Time Setup", "category": "Claude Multi" },
+      { "command": "claudeMulti.showBuilder", "title": "Show a Builder...", "category": "Claude Multi" },
+      { "command": "claudeMulti.removeSession", "title": "Remove Session...", "category": "Claude Multi", "icon": "$(trash)" },
 
       { "command": "claudeMulti.openGroup", "title": "Open Group", "category": "Claude Multi", "icon": "$(run-all)" },
       { "command": "claudeMulti.newGroup", "title": "New Group...", "category": "Claude Multi", "icon": "$(add)" },
@@ -135,7 +136,8 @@
         { "command": "claudeMulti.openSessionTranscript", "when": "viewItem =~ /^session/", "group": "inline@2" },
         { "command": "claudeMulti.renameSession", "when": "viewItem =~ /^session/", "group": "1@1" },
         { "command": "claudeMulti.openSession", "when": "viewItem =~ /^session/", "group": "1@2" },
-        { "command": "claudeMulti.openSessionTranscript", "when": "viewItem =~ /^session/", "group": "1@3" }
+        { "command": "claudeMulti.openSessionTranscript", "when": "viewItem =~ /^session/", "group": "1@3" },
+        { "command": "claudeMulti.removeSession", "when": "viewItem =~ /^session/", "group": "2@1" }
       ],
       "commandPalette": [
         { "command": "claudeMulti.openProject", "when": "false" },
@@ -148,7 +150,8 @@
         { "command": "claudeMulti.removeFromGroup", "when": "false" },
         { "command": "claudeMulti.renameSession", "when": "false" },
         { "command": "claudeMulti.openSession", "when": "false" },
-        { "command": "claudeMulti.openSessionTranscript", "when": "false" }
+        { "command": "claudeMulti.openSessionTranscript", "when": "false" },
+        { "command": "claudeMulti.removeSession", "when": "false" }
       ]
     }
   }

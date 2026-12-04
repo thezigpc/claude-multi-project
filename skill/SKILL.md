@@ -42,22 +42,28 @@ A builder is a throwaway session started for one job and closed afterwards. Do n
 
 1. `job-new <topic>` creates `<project>/.claude-archive/jobs/<date>_<topic>/` and prints the paths.
 2. Write the builder's instructions to that folder's `handoff.md`. Use absolute paths in it: the builder usually works in its own git worktree (`<project>/.claude/worktrees/<topic>`, branch `builder/<topic>`, made from the project's current commit), where `.claude-archive` does not exist. Commit anything the builder needs before you start it. Say what to build, how to test, and what is out of scope.
-3. `job-start <folder>` asks the extension to open the builder: a new terminal session in this project's VS Code window, named `<Prefix>-<Model>-<topic>`, with a first prompt that points at the handoff. Options: `--model sonnet` (default), `--mode acceptEdits` (default; others: `manual`, `auto`, `plan`, `dontAsk`, `bypassPermissions`), `--no-worktree` to work in the project folder itself.
-4. The command waits about a minute and prints one of three results:
-   - **Builder started**: wait for its message. It writes `report.md` in the job folder and messages you by name. Reach it with ListAgents and SendMessage under the printed name.
-   - **Waiting for the user's approval**: a dialog is open in VS Code. Do not send another `job-start`. Carry on with other work and check `builder-status` later.
+3. `job-start <folder>` asks the extension to start the builder. It runs headless: in the background, with no chat tab, named `<Prefix>-<Model>-<topic>`, with a first prompt that points at the handoff. The user can watch it in a viewer panel. Options: `--model sonnet` (default), `--mode auto` (default; others: `acceptEdits`, `bypassPermissions`, `dontAsk`, `plan`, `manual`), `--no-worktree` to work in the project folder itself.
+4. The command waits about a minute and prints one of these:
+   - **Builder started**: go to step 5.
+   - **Waiting for the user's approval**: a dialog is open in VS Code. Do not send another `job-start`. Tell the user, carry on with other work, and check `builder-status` later.
    - **Builder NOT started**: the user declined. Do not retry unless the user asks. Tell the user, and offer to do the job yourself or with a subagent (Agent tool).
-   - **Builder FAILED to start**: the session exited within seconds. Tell the user what was printed. You may try once with `--no-worktree`; do not loop.
-   If the output has a note about first-run setup, tell the user the builder is waiting in its terminal for them to complete Claude's welcome screens.
-5. Review the builder's branch and report. For changes, message the builder; it keeps its context until closed.
-6. `job-status <folder> done` (or `rejected`, `cancelled`) records the outcome and closes the builder session. Its worktree and branch stay for you to merge or remove.
+   - **Builder FAILED**: it ended with an error. Tell the user what was printed. You may try once with `--no-worktree`; do not loop.
+5. Run `job-wait <folder>` **as a background command** (Bash with `run_in_background`). The builder cannot message you; this command is how you hear from it. It ends when the builder finishes its turn and prints the builder's final reply, the report path and where the work is. You are re-invoked when it ends, so do not poll.
+6. Review the branch and `report.md`. If something needs changing, `job-send <folder> "<message>"` and then `job-wait` again in the background. The builder keeps its context until the job is closed.
+7. `job-status <folder> done` (or `rejected`, `cancelled`) records the outcome and closes the builder. Its transcript is in the ledger, and its worktree and branch stay for you to merge or remove.
 
-`builder-status` lists this project's builders and whether each report is written.
+`builder-status` lists this project's builders with status, cost and whether each report is written.
+
+What a builder can and cannot do:
+- Nobody attends it. It cannot ask questions or get an approval mid-job, so write the handoff to be complete: exact goal, how to test, what is out of scope, what to do if blocked.
+- In `auto` mode Claude's safety classifier decides each command, and refused commands are reported back to you in its final reply. In `acceptEdits` it can edit files but most shell commands are refused, so it cannot run tests.
+- With `--no-worktree` it shares your working folder. It may switch branches there; check `git status` and the current branch before you continue your own work.
 
 Rules:
 - You cannot approve a builder yourself. Starting one is the user's decision: a dialog, or an allowance they turned on. Never look for a way around a refusal.
 - Ask for `bypassPermissions` only when the job needs it and say why in the handoff; the user sees the mode before approving.
 - One builder per job. Start separate jobs for separate pieces of work.
+- If `job-wait` says the builder was interrupted (its VS Code window was closed or reloaded), tell the user; `job-send` continues it.
 
 Use job folders in place of `HANDOFF-<topic>.local.md` files in the repo root.
 
@@ -78,5 +84,5 @@ To open a project window with Claude in it (Windows): `powershell -File "{{LAUNC
 ## Limits
 
 - All of this is per machine. A session on another PC has its own archive, state files and windows; reach it with cross-session messages (ListAgents, SendMessage), and it runs its own copy of this helper.
-- The extension does not pass prompts between running sessions. Use cross-session messages for that.
+- The extension does not pass prompts between running chat sessions. Use cross-session messages for that. Builders are the exception: use `job-send`.
 - Do not edit `~/.claude/settings.json` hooks or the scripts under `bin`; the extension reinstalls them.

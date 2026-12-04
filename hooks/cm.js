@@ -100,7 +100,7 @@ try {
     archive.backupProject(res.cfg, res.root, res.label);
     let closing = '';
     if (/^(done|rejected|cancelled|canceled|closed)$/i.test(status)) {
-      const open = store.readBuilders().filter((b) => b.jobFolder === folder && b.status === 'running' && store.samePath(b.root, res.root));
+      const open = store.readBuilders().filter((b) => b.jobFolder === folder && ['running', 'finished', 'failed'].includes(b.status) && store.samePath(b.root, res.root));
       for (const b of open) store.queueRequest(b.folder, { action: 'closeBuilder', builderId: b.id });
       if (open.length) closing = ` Closing builder session ${open.map((b) => b.name).join(', ')}.`;
     }
@@ -121,8 +121,8 @@ try {
     const win = store.windowFor(store.readHeartbeats(), windowFolder);
     if (!win) fail(`no VS Code window with the Claude Multi-Project extension is open on ${windowFolder}. Ask the user to open it; you can still start a builder yourself with the Agent tool.`);
     if (!win.version) fail('the VS Code window for this project is running an older version of the extension that cannot start builders. Ask the user to run "Developer: Reload Window" there, then try again.');
-    const active = store.readBuilders().find((b) => b.jobFolder === folder && store.samePath(b.root, res.root) && (b.status === 'running' || (b.status === 'pending' && Date.now() - b.requestedAt < 30 * 60 * 1000)));
-    if (active) fail(`this job already has a builder (${active.name}, ${active.status}). Check it with: node "${handoff.CM}" builder-status`);
+    const active = store.readBuilders().find((b) => b.jobFolder === folder && store.samePath(b.root, res.root) && (b.status === 'running' || b.status === 'finished' || (b.status === 'pending' && Date.now() - b.requestedAt < 30 * 60 * 1000)));
+    if (active) fail(`this job already has a builder (${active.name}, ${active.status}). Send it a message with: node "${handoff.CM}" job-send ${folder} "<message>"   or check it with builder-status.`);
 
     const b = res.cfg.builders;
     const model = flag('model') || b.defaultModel || 'sonnet';
@@ -139,9 +139,9 @@ try {
       `You are a builder session named ${name}, started for one job by the planner session named ${planner} in the project ${res.label}.`,
       `Read your instructions first: ${handoffFile}`,
       'Follow them exactly. If you start in a git worktree on a branch whose name begins with builder/, commit your work on that branch; otherwise create a branch first. Do not push, merge or release.',
+      'You run unattended: nobody can answer questions or approve anything while you work. If the instructions are wrong or unclear, or a command you need is refused, do not guess and do not work around it: stop and say so.',
       `When you are finished, or blocked, write your report to: ${reportFile}`,
-      `Then tell the planner: find the session named ${planner} with ListAgents and send it a short message with SendMessage saying the report is ready and where it is.`,
-      'After that, stop and wait. The planner reviews your work and may send follow-ups. This session is closed when the job is done.'
+      'Then end with a short final reply for the planner: what you did, what you tested and the result, the branch and commits, and anything the planner must know or decide. The planner reads that reply, reviews your work, and may send follow-up messages.'
     ].join(' ').replace(/"/g, "'");
 
     const record = {
@@ -164,16 +164,16 @@ try {
     }
     if (now.status === 'running') {
       // A session that cannot start dies within a few seconds: wait to see that it stays up.
-      const settle = Date.now() + 8000;
+      const settle = Date.now() + 6000;
       while (Date.now() < settle && now.status === 'running') {
         Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1000);
         now = store.readBuilder(reqId) || now;
       }
     }
     if (now.status === 'failed') {
-      process.stdout.write(`Builder FAILED to start: ${now.reason || 'the session exited at once.'}\nTell the user; the "Claude Multi" output channel in VS Code has the details. Do not retry in a loop. You can try once more with --no-worktree, do the job yourself, or use the Agent tool for a subagent.\n`);
+      process.stdout.write(`Builder FAILED: ${now.reason || 'the session ended with an error.'}\nTell the user. Do not retry in a loop. You can try once more with --no-worktree, do the job yourself, or use the Agent tool for a subagent.\n`);
       process.exit(2);
-    } else if (now.status === 'running') {
+    } else if (now.status === 'running' || now.status === 'finished') {
       index.jobs[folder].status = 'building';
       index.jobs[folder].builder = name;
       store.writeJson(path.join(res.adir, 'index.json'), index);
@@ -181,10 +181,11 @@ try {
       process.stdout.write([
         `Builder started: ${name} (${model}, permission mode ${mode}), approved ${now.approvedBy === 'auto' ? 'automatically' : 'by the user'}.`,
         now.worktreeUsed ? `It works in its own git worktree: ${now.worktreePath} on branch ${now.branch}, created from the project's current commit. Review that branch.` : 'It works in the project folder itself (no worktree).',
-        ...(now.note ? [`Note: ${now.note}`] : []),
-        'It runs in a terminal in this project\'s VS Code window. It reports to you by SendMessage; you can reach it with ListAgents and SendMessage under that name once it has started.',
+        'It runs in the background with nobody attending it. It cannot message you; you wait for it.',
+        `NEXT: run this as a background command, so you are told when the builder finishes its turn:  node "${handoff.CM}" job-wait ${folder}`,
         `Its report will be at: ${reportFile}`,
-        `When you have reviewed the work, run: node "${handoff.CM}" job-status ${folder} done   (this also closes the builder session)`
+        `To send it a follow-up afterwards: node "${handoff.CM}" job-send ${folder} "<message>"   then job-wait again.`,
+        `When you have reviewed and accepted the work: node "${handoff.CM}" job-status ${folder} done   (this closes the builder)`
       ].join('\n') + '\n');
     } else if (now.status === 'refused') {
       process.stdout.write(`Builder NOT started: ${now.reason || 'the request was refused.'}\nDo not retry unless the user asks. You can do the job yourself, use the Agent tool for a subagent, or ask the user how to proceed.\n`);
@@ -192,16 +193,60 @@ try {
     } else {
       process.stdout.write(`Waiting for the user's approval in VS Code (a dialog is open in this project's window). Builder ${name} starts when they allow it.\nCheck later with: node "${handoff.CM}" builder-status\nDo not send another job-start for this job.\n`);
     }
+  } else if (cmd === 'job-wait') {
+    // Blocks until the job's builder is no longer working, then prints its final reply.
+    const folder = args[1];
+    if (!folder || folder.startsWith('--')) fail('usage: cm.js job-wait <folder> [--minutes 120]');
+    const { res } = current();
+    const find = () => store.readBuilders().find((b) => b.jobFolder === folder && store.samePath(b.root, res.root) && b.status !== 'refused');
+    let b = find();
+    if (!b) fail(`no builder has been started for job "${folder}".`);
+    const end = Date.now() + Math.min(Math.max(Number(flag('minutes')) || 120, 1), 600) * 60000;
+    const working = (x) => x.status === 'pending' || (x.status === 'running' && store.pidAlive(x.ownerPid));
+    while (working(b) && Date.now() < end) {
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2000);
+      b = store.readBuilder(b.id) || b;
+    }
+    const mins = b.turnStartedAt ? Math.max(1, Math.round(((b.endedAt || Date.now()) - b.turnStartedAt) / 60000)) : 0;
+    const where = b.worktreePath ? `worktree ${b.worktreePath}, branch ${b.branch}` : `folder ${b.cwd || b.folder}`;
+    const reportLine = `Report: ${fs.existsSync(b.report) ? b.report : 'NOT written (' + b.report + ')'}`;
+    if (working(b)) {
+      process.stdout.write(`Builder ${b.name} is still working after the wait limit. Run job-wait again, or check builder-status.\n`);
+    } else if (b.status === 'finished') {
+      process.stdout.write([
+        `Builder ${b.name} finished its turn (${mins} min, turn ${b.turns}, total cost $${(b.costUsd || 0).toFixed(2)}). ${where}.`,
+        reportLine, '', 'Its final reply:', '', String(b.resultText || '(empty)').slice(0, 6000), '',
+        `Review the work. Then either send a follow-up (job-send ${folder} "<message>", then job-wait) or close the job (job-status ${folder} done).`
+      ].join('\n') + '\n');
+    } else if (b.status === 'running') {
+      process.stdout.write(`Builder ${b.name} was INTERRUPTED: the VS Code window running it was closed or reloaded. ${where}. ${reportLine}\nWork committed so far is on its branch. Tell the user; you can continue it with job-send ${folder} "<message>".\n`);
+      process.exit(2);
+    } else {
+      process.stdout.write(`Builder ${b.name} is ${b.status}${b.reason ? `: ${b.reason}` : ''}. ${where}. ${reportLine}\n${b.resultText ? `Last reply:\n${String(b.resultText).slice(0, 3000)}\n` : ''}Tell the user what happened. Do not restart it in a loop.\n`);
+      process.exit(b.status === 'closed' ? 0 : 2);
+    }
+  } else if (cmd === 'job-send') {
+    const folder = args[1];
+    const text = args.slice(2).filter((a) => !a.startsWith('--')).join(' ').trim();
+    if (!folder || !text) fail('usage: cm.js job-send <folder> "<message>"');
+    const { res } = current();
+    const b = store.readBuilders().find((x) => x.jobFolder === folder && store.samePath(x.root, res.root) && x.sessionId && x.status !== 'refused');
+    if (!b) fail(`no builder has been started for job "${folder}".`);
+    if (b.status === 'closed') fail('this job is closed, so its builder takes no more messages. Start a new job for further work.');
+    const win = store.windowFor(store.readHeartbeats(), b.folder);
+    if (!win || !win.version) fail(`no VS Code window with a current Claude Multi-Project extension is open on ${b.folder}. Ask the user to open or reload it.`);
+    store.queueRequest(b.folder, { action: 'builderMessage', builderId: b.id, message: text, from: 'planner', ttlMs: 30 * 60 * 1000 });
+    process.stdout.write(`Message queued for ${b.name}. It starts working on it within a few seconds${b.status === 'running' ? ' after it finishes its current turn' : ''}.\nNEXT: run as a background command:  node "${handoff.CM}" job-wait ${folder}\n`);
   } else if (cmd === 'builder-status') {
     const { res } = current();
     const list = store.readBuilders().filter((b) => store.samePath(b.root, res.root)).slice(0, 15);
     if (!list.length) process.stdout.write('No builders have been started for this project.\n');
     for (const b of list) {
-      const mins = b.startedAt ? Math.round(((b.closedAt || Date.now()) - b.startedAt) / 60000) : 0;
-      process.stdout.write(`${b.name} | job ${b.jobFolder} | ${b.status}${b.reason ? ` (${b.reason})` : ''} | ${b.model}, ${b.mode}${b.startedAt ? ` | ${mins} min` : ''} | report ${fs.existsSync(b.report) ? 'written' : 'not yet'}\n`);
+      const status = b.status === 'running' && !store.pidAlive(b.ownerPid) ? 'interrupted' : b.status;
+      process.stdout.write(`${b.name} | job ${b.jobFolder} | ${status}${b.reason ? ` (${String(b.reason).slice(0, 120)})` : ''} | ${b.model}, ${b.mode} | turns ${b.turns || 0}, $${(b.costUsd || 0).toFixed(2)} | report ${fs.existsSync(b.report) ? 'written' : 'not yet'}\n`);
     }
   } else {
-    fail('commands: handoff-info, handoff-defer, handoff-done, archive-now, job-new <topic>, job-start <folder>, job-status <folder> <status>, builder-status');
+    fail('commands: handoff-info, handoff-defer, handoff-done, archive-now, job-new <topic>, job-start <folder>, job-wait <folder>, job-send <folder> <message>, job-status <folder> <status>, builder-status');
   }
 } catch (e) {
   fail(e.message);

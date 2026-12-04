@@ -39,7 +39,7 @@ const DEFAULT_CONFIG = {
   },
   builders: {
     defaultModel: 'sonnet',
-    defaultPermissionMode: 'acceptEdits',
+    defaultPermissionMode: 'auto',
     worktree: true,
     maxConcurrent: 3,
     maxStartsPer10Min: 5,
