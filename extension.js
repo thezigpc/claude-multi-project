@@ -772,6 +772,7 @@ function activate(ctx) {
   const repo = updater.repoFromPackage(pkg);
   const updateFile = path.join(store.ROOT, 'update.json');
   const DAY = 24 * 3600 * 1000;
+  const CHECK_EVERY = 6 * 3600 * 1000;
   const readUpdate = () => { try { return store.readJson(updateFile); } catch { return {}; } };
   const saveUpdate = (patch) => { const u = { ...readUpdate(), ...patch }; store.writeJson(updateFile, u); return u; };
   let updating = false;
@@ -807,6 +808,24 @@ function activate(ctx) {
     if (pick === 'Update') await installUpdate(rel);
     else if (pick === 'Release Notes') { if (rel.pageUrl) vscode.env.openExternal(vscode.Uri.parse(rel.pageUrl)); saveUpdate({ promptedAt: 0 }); }
     else if (pick === 'Skip This Version') saveUpdate({ skipped: rel.version });
+    else saveUpdate({ promptedAt: Date.now() - DAY + 3600e3 }); // ignored or timed out: ask again in an hour
+    showUpdateBadge();
+  }
+
+  // Stays in the status bar while a newer release is waiting, so a missed prompt is not lost.
+  const updateBadge = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 49);
+  updateBadge.command = 'claudeMulti.checkForUpdates';
+  ctx.subscriptions.push(updateBadge);
+  function showUpdateBadge() {
+    const u = readUpdate();
+    const rel = u.latest;
+    if (rel && updater.isNewer(rel.version, pkg.version) && u.skipped !== rel.version) {
+      const installed = u.installed === rel.version;
+      updateBadge.text = installed ? '$(sync) Claude Multi: reload to finish update' : `$(cloud-download) Claude Multi ${rel.version}`;
+      updateBadge.tooltip = installed ? `Claude Multi ${rel.version} is installed. Reload this window to start using it.` : `Claude Multi ${rel.version} is available (you have ${pkg.version}). Click to update.`;
+      updateBadge.command = installed ? 'workbench.action.reloadWindow' : 'claudeMulti.checkForUpdates';
+      updateBadge.show();
+    } else updateBadge.hide();
   }
 
   async function checkForUpdates(manual) {
@@ -814,7 +833,7 @@ function activate(ctx) {
     const enabled = vscode.workspace.getConfiguration('claudeMulti').get('checkForUpdates', true);
     if (!manual && !enabled) return;
     let u = readUpdate();
-    if (manual || !u.checkedAt || Date.now() - u.checkedAt > DAY) {
+    if (manual || !u.checkedAt || Date.now() - u.checkedAt > CHECK_EVERY) {
       saveUpdate({ checkedAt: Date.now() }); // stamp first so other windows do not check too
       try {
         const rel = await updater.latestRelease(repo);
@@ -829,6 +848,7 @@ function activate(ctx) {
     }
     const rel = u.latest;
     const newer = rel && updater.isNewer(rel.version, pkg.version);
+    showUpdateBadge();
     if (manual) {
       if (newer) await offerUpdate(rel);
       else vscode.window.showInformationMessage(`Claude Multi ${pkg.version} is up to date.`);
