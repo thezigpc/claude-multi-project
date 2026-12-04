@@ -32,6 +32,43 @@ Step 3 copies the scripts to `%USERPROFILE%\.claude-multi\bin`, adds three hooks
 
 Each machine keeps its own state, archive and backup folder. Sessions on different machines reach each other with Claude Code's own cross-session messages.
 
+## Install by asking Claude
+
+On a machine that has Claude Code, paste this to a fresh session:
+
+```text
+Install the Claude Multi-Project extension on this machine from
+https://github.com/thezigpc/claude-multi-project and learn how to use it.
+
+1. Check that the `code` command (VS Code) and `node` (Node.js) both work in a
+   terminal. If either is missing, stop and tell me.
+2. Download the latest release to a temporary folder:
+   https://github.com/thezigpc/claude-multi-project/releases/latest/download/claude-multi.vsix
+3. Install it: code --install-extension <path to claude-multi.vsix> --force
+4. Find the installed extension folder, named claude-multi.claude-multi-<version>,
+   under the .vscode/extensions folder in my home folder, and run:
+   node "<that folder>/core/install.js"
+   It adds three hooks to my Claude settings.json (saving a backup first), a
+   /handoff command and a claude-multi skill.
+5. Ask me which folders hold my projects. Then set "projectRoots" to those folders
+   in the file .claude-multi/config.json in my home folder. Create the file if it
+   does not exist; a file with only "projectRoots" is valid.
+6. Read .claude/skills/claude-multi/SKILL.md in my home folder so you know how to
+   use the extension, and the repository's README.md for the rest.
+7. Tell me exactly what you installed and changed, and remind me to reload any
+   open VS Code windows.
+
+Change nothing else in my Claude settings.
+```
+
+## Updates
+
+Once a day the extension checks this repository for a newer release. If there is one, the VS Code window you are using offers **Update**, **Release Notes** or **Skip This Version**. Updating downloads the release's `claude-multi.vsix` from GitHub and installs it; reload each window afterwards. The hooks, the `/handoff` command and the skill are refreshed from the new version when a window starts.
+
+Run **Claude Multi: Check for Updates** to check now. Turn the daily check off with the `claudeMulti.checkForUpdates` setting.
+
+To publish an update: raise `version` in `package.json`, build the VSIX, and create a GitHub release tagged `v<version>` with `claude-multi.vsix` attached.
+
 ## Build from source
 
 ```powershell

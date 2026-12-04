@@ -722,6 +722,88 @@ function activate(ctx) {
       : 'Claude Multi: hooks are already installed.');
   });
 
+  // ----- updates from the GitHub repository -----
+  // One check a day for the whole PC (shared stamp file), one prompt a day, and
+  // only in the window you are looking at. Nothing installs without a click.
+
+  const updater = require('./core/update');
+  const pkg = ctx.extension.packageJSON;
+  const repo = updater.repoFromPackage(pkg);
+  const updateFile = path.join(store.ROOT, 'update.json');
+  const DAY = 24 * 3600 * 1000;
+  const readUpdate = () => { try { return store.readJson(updateFile); } catch { return {}; } };
+  const saveUpdate = (patch) => { const u = { ...readUpdate(), ...patch }; store.writeJson(updateFile, u); return u; };
+  let updating = false;
+
+  async function installUpdate(rel) {
+    if (updating) return;
+    updating = true;
+    try {
+      if (!rel.assetUrl) throw new Error(`release ${rel.tag} has no ${updater.ASSET} file`);
+      const dest = path.join(ctx.globalStorageUri.fsPath, `claude-multi-${rel.version}.vsix`);
+      await vscode.window.withProgress(
+        { location: vscode.ProgressLocation.Notification, title: `Claude Multi: installing ${rel.version}...` },
+        async () => {
+          await updater.download(rel.assetUrl, dest);
+          await vscode.commands.executeCommand('workbench.extensions.installExtension', vscode.Uri.file(dest));
+        });
+      saveUpdate({ installed: rel.version, installedAt: Date.now() });
+      info(`Installed ${rel.version}.`);
+      const pick = await vscode.window.showInformationMessage(
+        `Claude Multi ${rel.version} is installed. Reload each VS Code window to start using it.`, 'Reload This Window');
+      if (pick === 'Reload This Window') await vscode.commands.executeCommand('workbench.action.reloadWindow');
+    } catch (e) {
+      info(`Update failed: ${e.message}`);
+      const pick = await vscode.window.showErrorMessage(`Claude Multi: update failed (${e.message}).`, 'Open Release Page');
+      if (pick === 'Open Release Page' && rel.pageUrl) vscode.env.openExternal(vscode.Uri.parse(rel.pageUrl));
+    } finally { updating = false; }
+  }
+
+  async function offerUpdate(rel) {
+    saveUpdate({ promptedAt: Date.now() });
+    const pick = await vscode.window.showInformationMessage(
+      `Claude Multi ${rel.version} is available (you have ${pkg.version}).`, 'Update', 'Release Notes', 'Skip This Version');
+    if (pick === 'Update') await installUpdate(rel);
+    else if (pick === 'Release Notes') { if (rel.pageUrl) vscode.env.openExternal(vscode.Uri.parse(rel.pageUrl)); saveUpdate({ promptedAt: 0 }); }
+    else if (pick === 'Skip This Version') saveUpdate({ skipped: rel.version });
+  }
+
+  async function checkForUpdates(manual) {
+    if (!repo) { if (manual) vscode.window.showWarningMessage('Claude Multi: no repository is set in package.json.'); return; }
+    const enabled = vscode.workspace.getConfiguration('claudeMulti').get('checkForUpdates', true);
+    if (!manual && !enabled) return;
+    let u = readUpdate();
+    if (manual || !u.checkedAt || Date.now() - u.checkedAt > DAY) {
+      saveUpdate({ checkedAt: Date.now() }); // stamp first so other windows do not check too
+      try {
+        const rel = await updater.latestRelease(repo);
+        u = saveUpdate({ latest: rel, error: null });
+        info(`Update check: latest release is ${rel ? rel.version : 'none'}, installed ${pkg.version}.`);
+      } catch (e) {
+        u = saveUpdate({ error: e.message });
+        info(`Update check failed: ${e.message}`);
+        if (manual) vscode.window.showWarningMessage(`Claude Multi: could not check for updates (${e.message}).`);
+        return;
+      }
+    }
+    const rel = u.latest;
+    const newer = rel && updater.isNewer(rel.version, pkg.version);
+    if (manual) {
+      if (newer) await offerUpdate(rel);
+      else vscode.window.showInformationMessage(`Claude Multi ${pkg.version} is up to date.`);
+      return;
+    }
+    if (!newer || u.skipped === rel.version || u.installed === rel.version) return;
+    if (!vscode.window.state.focused) return; // another tick, or another window, will ask
+    if (u.promptedAt && Date.now() - u.promptedAt < DAY) return;
+    await offerUpdate(rel);
+  }
+
+  cmd('claudeMulti.checkForUpdates', () => checkForUpdates(true));
+  const updateTimer = setInterval(() => checkForUpdates(false).catch(() => {}), 10 * 60 * 1000);
+  ctx.subscriptions.push({ dispose: () => clearInterval(updateTimer) });
+  setTimeout(() => checkForUpdates(false).catch(() => {}), 45 * 1000);
+
   // Poll: heartbeat, pick up requests, refresh views when another window changes.
   let sessionTick = 0;
   let lastSig = '';
