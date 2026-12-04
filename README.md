@@ -146,7 +146,7 @@ Builders run headless: the extension starts Claude Code in its non-interactive m
 
 - 5-hour usage is at 80% or more, or 7-day usage at 90% or more
 - 3 builders are already running, or 5 were started in the last 10 minutes
-- the VS Code window is running as administrator
+- the VS Code window is running as administrator and the allowance was not given in an administrator window (the dialog then offers **Allow and Stop Asking...**, which extends it)
 
 A builder that works for 90 minutes on one turn brings up a notice with **Keep Running**, **Show It** and **Stop It**. **Claude Multi: Stop All Builders** stops every builder in every window and turns auto-approve off. The limits, default model and default permission mode are under `builders` in the config file.
 

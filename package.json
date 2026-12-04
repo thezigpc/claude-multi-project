@@ -3,7 +3,7 @@
   "displayName": "Claude Multi-Project",
   "description": "Auto-opens Claude Code in chosen projects, archives every session, hands off full sessions, and manages project windows, groups and a status dashboard.",
   "publisher": "claude-multi",
-  "version": "0.5.3",
+  "version": "0.5.4",
   "license": "MIT",
   "repository": {
     "type": "git",

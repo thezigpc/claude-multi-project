@@ -155,7 +155,10 @@ function create(ctx, info, onChange) {
       const admin = isElevated();
       let approvedBy = null;
 
-      if (auto && !fsafe.reasons.length && !admin) {
+      // An allowance covers an administrator window only if it was given in one,
+      // where the picker says that builders get administrator rights.
+      const covered = !!auto && (!admin || auto.elevatedOk === true);
+      if (covered && !fsafe.reasons.length) {
         approvedBy = 'auto';
       } else {
         const modeNote = { bypassPermissions: '  (runs every command without asking)', auto: '  (Claude\'s safety classifier decides each command)', acceptEdits: '  (edits files; most shell commands are refused)' }[b.mode] || '';
@@ -168,9 +171,10 @@ function create(ctx, info, onChange) {
           '', 'It runs in the background. You can watch it and message it from the Builders list on the dashboard.'
         ];
         if (admin) lines.push('', 'WARNING: this VS Code window is running as administrator, so the builder would have administrator rights.');
-        if (auto && fsafe.reasons.length) lines.push('', `Auto-approve is paused: ${fsafe.reasons.join('; ')}.`);
-        // The second button is offered only when nothing is holding auto-approve back.
-        const canStopAsking = !auto && !admin;
+        if (auto && !covered) lines.push('', 'Auto-approve is on, but it was not given for administrator windows. Choose "Allow and Stop Asking..." to extend it.');
+        if (covered && fsafe.reasons.length) lines.push('', `Auto-approve is paused: ${fsafe.reasons.join('; ')}.`);
+        // Offered whenever auto-approve does not already cover this window.
+        const canStopAsking = !covered;
         const STOP_ASKING = 'Allow and Stop Asking...';
         const pick = await vscode.window.showWarningMessage(
           `Start builder session "${b.name}"?`, { modal: true, detail: lines.join('\n') }, 'Allow', ...(canStopAsking ? [STOP_ASKING] : []));
@@ -268,6 +272,7 @@ function create(ctx, info, onChange) {
 
   async function chooseAutoApprove() {
     const cur = allowance();
+    const admin = isElevated();
     const items = [
       { label: '1 hour', ms: 3600e3 }, { label: '4 hours', ms: 4 * 3600e3 }, { label: '8 hours', ms: 8 * 3600e3 },
       { label: 'Until I turn it off', ms: 0 },
@@ -275,11 +280,13 @@ function create(ctx, info, onChange) {
     ];
     const pick = await vscode.window.showQuickPick(items, {
       placeHolder: cur ? `Auto-approve is ON${cur.until ? ` until ${new Date(cur.until).toLocaleTimeString()}` : ' until you turn it off'}` : 'Auto-approve is OFF: every builder start asks you first',
-      title: 'Start builder sessions without asking (all permission modes, including bypass)'
+      title: admin
+        ? 'Start builders without asking. VS Code is running as administrator: builders get administrator rights.'
+        : 'Start builder sessions without asking (all permission modes, including bypass)'
     });
     if (!pick) return;
     if (pick.off) await ctx.globalState.update(ALLOW_KEY, undefined);
-    else await ctx.globalState.update(ALLOW_KEY, { until: pick.ms ? Date.now() + pick.ms : 0, since: Date.now() });
+    else await ctx.globalState.update(ALLOW_KEY, { until: pick.ms ? Date.now() + pick.ms : 0, since: Date.now(), elevatedOk: admin });
     onChange();
   }
 
@@ -311,7 +318,7 @@ function create(ctx, info, onChange) {
     const f = failsafes();
     return {
       autoApprove: a ? (a.until ? `on until ${new Date(a.until).toLocaleTimeString()}` : 'on until turned off') : 'off',
-      autoOn: !!a, paused: f.reasons, usage: f.usage, elevated: isElevated(),
+      autoOn: !!a, paused: f.reasons, usage: f.usage, elevated: isElevated() && !(a && a.elevatedOk === true),
       list: store.readBuilders()
         .filter((b) => isRunning(b) || b.status === 'pending' || Date.now() - (b.closedAt || b.endedAt || b.decidedAt || b.requestedAt) < 24 * 3600e3)
         .slice(0, 20).map(publicRecord)

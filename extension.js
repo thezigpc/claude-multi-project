@@ -456,7 +456,7 @@ function render(d) {
     const use = b.usage.known ? 'Usage: 5-hour ' + (b.usage.five === null ? '?' : Math.round(b.usage.five) + '%') + ', 7-day ' + (b.usage.seven === null ? '?' : Math.round(b.usage.seven) + '%') + '.' : 'Usage not known yet (it is reported by terminal sessions).';
     document.getElementById('buildnote').innerHTML = 'Auto-approve: <b>' + esc(b.autoApprove) + '</b>. ' +
       (b.autoOn && b.paused.length ? '<span class="pill warn">paused: ' + esc(b.paused.join('; ')) + '</span> ' : '') +
-      (b.elevated ? '<span class="pill bad">VS Code is running as administrator: every start asks</span> ' : '') + esc(use);
+      (b.elevated ? '<span class="pill bad">VS Code is running as administrator and auto-approve was not given for that: every start asks</span> ' : '') + esc(use);
     const bst = (x) => x.status === 'running' ? '<span class="pill warn">working ' + ago(x.turnStartedAt || x.startedAt, d.now) + '</span>' + (x.approvedBy === 'auto' ? ' <span class="muted">auto-approved</span>' : '')
       : x.status === 'finished' ? '<span class="pill ok">finished, waiting</span>'
       : x.status === 'pending' ? '<span class="pill warn">waiting for your approval</span>'
