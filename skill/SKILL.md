@@ -41,12 +41,14 @@ If builders or other sessions still owe you a report and the hook asked for the 
 A builder is a throwaway session started for one job and closed afterwards. Do not rely on a standing builder session.
 
 1. `job-new <topic>` creates `<project>/.claude-archive/jobs/<date>_<topic>/` and prints the paths.
-2. Write the builder's instructions to that folder's `handoff.md`. Use absolute paths in it: the builder usually works in its own git worktree, where `.claude-archive` does not exist. Say what to build, which branch name to use, how to test, and what is out of scope.
+2. Write the builder's instructions to that folder's `handoff.md`. Use absolute paths in it: the builder usually works in its own git worktree (`<project>/.claude/worktrees/<topic>`, branch `builder/<topic>`, made from the project's current commit), where `.claude-archive` does not exist. Commit anything the builder needs before you start it. Say what to build, how to test, and what is out of scope.
 3. `job-start <folder>` asks the extension to open the builder: a new terminal session in this project's VS Code window, named `<Prefix>-<Model>-<topic>`, with a first prompt that points at the handoff. Options: `--model sonnet` (default), `--mode acceptEdits` (default; others: `manual`, `auto`, `plan`, `dontAsk`, `bypassPermissions`), `--no-worktree` to work in the project folder itself.
 4. The command waits about a minute and prints one of three results:
    - **Builder started**: wait for its message. It writes `report.md` in the job folder and messages you by name. Reach it with ListAgents and SendMessage under the printed name.
    - **Waiting for the user's approval**: a dialog is open in VS Code. Do not send another `job-start`. Carry on with other work and check `builder-status` later.
-   - **Builder NOT started**: the user declined, or it failed. Do not retry unless the user asks. Tell the user, and offer to do the job yourself or with a subagent (Agent tool).
+   - **Builder NOT started**: the user declined. Do not retry unless the user asks. Tell the user, and offer to do the job yourself or with a subagent (Agent tool).
+   - **Builder FAILED to start**: the session exited within seconds. Tell the user what was printed. You may try once with `--no-worktree`; do not loop.
+   If the output has a note about first-run setup, tell the user the builder is waiting in its terminal for them to complete Claude's welcome screens.
 5. Review the builder's branch and report. For changes, message the builder; it keeps its context until closed.
 6. `job-status <folder> done` (or `rejected`, `cancelled`) records the outcome and closes the builder session. Its worktree and branch stay for you to merge or remove.
 

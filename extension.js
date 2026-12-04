@@ -452,6 +452,7 @@ function render(d) {
     const bst = (x) => x.status === 'running' ? '<span class="pill ok">running ' + ago(x.startedAt, d.now) + '</span>' + (x.approvedBy === 'auto' ? ' <span class="muted">auto-approved</span>' : '')
       : x.status === 'pending' ? '<span class="pill warn">waiting for your approval</span>'
       : x.status === 'refused' ? '<span class="pill bad">not started</span> <span class="muted">' + esc(x.reason) + '</span>'
+      : x.status === 'failed' ? '<span class="pill bad">failed</span> <span class="muted">' + esc(x.reason) + '</span>'
       : '<span class="muted">closed</span>';
     document.getElementById('builders').innerHTML = b.list.length ? b.list.map(x =>
       '<tr><td><b>' + esc(x.name) + '</b></td><td>' + esc(x.project) + '</td><td>' + esc(x.topic) + '</td><td>' + esc(x.model) + ' <span class="muted">' + esc(x.mode) + '</span></td><td>' + bst(x) + '</td><td>' + (x.report ? '✓' : '') + '</td></tr>'
@@ -757,6 +758,7 @@ function activate(ctx) {
   });
 
   cmd('claudeMulti.builderAutoApprove', () => builders.chooseAutoApprove());
+  cmd('claudeMulti.setupTerminalClaude', () => builders.setupTerminalClaude());
   cmd('claudeMulti.stopAllBuilders', async () => {
     const ok = await vscode.window.showWarningMessage(
       'Close every builder session in every VS Code window and turn auto-approve off?', { modal: true }, 'Stop All Builders');

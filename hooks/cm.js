@@ -138,7 +138,7 @@ try {
     const prompt = [
       `You are a builder session named ${name}, started for one job by the planner session named ${planner} in the project ${res.label}.`,
       `Read your instructions first: ${handoffFile}`,
-      'Follow them exactly. Work on a branch, and do not push, merge or release.',
+      'Follow them exactly. If you start in a git worktree on a branch whose name begins with builder/, commit your work on that branch; otherwise create a branch first. Do not push, merge or release.',
       `When you are finished, or blocked, write your report to: ${reportFile}`,
       `Then tell the planner: find the session named ${planner} with ListAgents and send it a short message with SendMessage saying the report is ready and where it is.`,
       'After that, stop and wait. The planner reviews your work and may send follow-ups. This session is closed when the job is done.'
@@ -163,12 +163,25 @@ try {
       if (now.status !== 'pending') break;
     }
     if (now.status === 'running') {
+      // A session that cannot start dies within a few seconds: wait to see that it stays up.
+      const settle = Date.now() + 8000;
+      while (Date.now() < settle && now.status === 'running') {
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1000);
+        now = store.readBuilder(reqId) || now;
+      }
+    }
+    if (now.status === 'failed') {
+      process.stdout.write(`Builder FAILED to start: ${now.reason || 'the session exited at once.'}\nTell the user; the "Claude Multi" output channel in VS Code has the details. Do not retry in a loop. You can try once more with --no-worktree, do the job yourself, or use the Agent tool for a subagent.\n`);
+      process.exit(2);
+    } else if (now.status === 'running') {
       index.jobs[folder].status = 'building';
       index.jobs[folder].builder = name;
       store.writeJson(path.join(res.adir, 'index.json'), index);
       archive.renderIndex(res.adir, index, res.label);
       process.stdout.write([
-        `Builder started: ${name} (${model}, permission mode ${mode}${now.worktreeUsed ? `, git worktree ${now.worktreeName}` : ', in the project folder'}), approved ${now.approvedBy === 'auto' ? 'automatically' : 'by the user'}.`,
+        `Builder started: ${name} (${model}, permission mode ${mode}), approved ${now.approvedBy === 'auto' ? 'automatically' : 'by the user'}.`,
+        now.worktreeUsed ? `It works in its own git worktree: ${now.worktreePath} on branch ${now.branch}, created from the project's current commit. Review that branch.` : 'It works in the project folder itself (no worktree).',
+        ...(now.note ? [`Note: ${now.note}`] : []),
         'It runs in a terminal in this project\'s VS Code window. It reports to you by SendMessage; you can reach it with ListAgents and SendMessage under that name once it has started.',
         `Its report will be at: ${reportFile}`,
         `When you have reviewed the work, run: node "${handoff.CM}" job-status ${folder} done   (this also closes the builder session)`

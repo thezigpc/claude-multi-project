@@ -95,12 +95,24 @@ function create(ctx, info, onChange) {
 
       const fresh = store.readBuilder(id);
       if (!fresh || fresh.status !== 'pending') return; // cancelled meanwhile
-      const args = ['--model', b.model, '--name', b.name, '--permission-mode', b.mode];
-      const useWorktree = !!b.worktree && fs.existsSync(path.join(b.folder, '.git'));
-      if (useWorktree) args.push('--worktree', b.worktreeName);
-      args.push(b.prompt);
+      const args = ['--model', b.model, '--name', b.name, '--permission-mode', b.mode, b.prompt];
+      // The worktree is made here with git, and the builder starts inside it. Claude's own
+      // --worktree option fails on Windows: its trust records and its worktree check
+      // disagree about the drive letter's case.
+      let cwd = b.folder, worktreePath = null, branch = null;
+      if (b.worktree && fs.existsSync(path.join(b.folder, '.git'))) {
+        try { ({ worktreePath, branch } = makeWorktree(b.folder, b.worktreeName)); cwd = worktreePath; }
+        catch (e) { refuse(b, `could not create a git worktree (${e.message}). Retry with --no-worktree to work in the project folder.`); return; }
+      }
+      let note = '';
+      if (!terminalClaudeSetUp()) {
+        note = 'Terminal Claude has not been through its first-run setup on this PC, so the builder may be waiting at the welcome screen in its terminal until the user completes it.';
+        vscode.window.showWarningMessage(
+          `Claude Multi: builder "${b.name}" may be waiting at Claude's first-run welcome screen. Open its terminal and complete the setup (a few key presses); it then starts its job.`, 'Show Terminal')
+          .then((pick) => { if (pick === 'Show Terminal') { const t = terminals.get(id); if (t) t.show(); } });
+      }
       const terminal = vscode.window.createTerminal({
-        name: b.name, shellPath: claudeExe(), shellArgs: args, cwd: b.folder,
+        name: b.name, shellPath: claudeExe(), shellArgs: args, cwd,
         iconPath: new vscode.ThemeIcon('tools'), isTransient: true
       });
       terminals.set(id, terminal);
@@ -109,9 +121,9 @@ function create(ctx, info, onChange) {
       try { pid = await terminal.processId; } catch { /* unknown */ }
       store.writeBuilder({
         ...b, status: 'running', approvedBy, startedAt: Date.now(), decidedAt: Date.now(),
-        ownerPid: process.pid, terminalPid: pid || null, worktreeUsed: useWorktree
+        ownerPid: process.pid, terminalPid: pid || null, worktreeUsed: !!worktreePath, worktreePath, branch, note
       });
-      info(`Builder ${b.name} started (${b.model}, ${b.mode}), approved by ${approvedBy}.`);
+      info(`Builder ${b.name} started (${b.model}, ${b.mode}) in ${cwd}, approved by ${approvedBy}.`);
       if (approvedBy === 'auto') vscode.window.setStatusBarMessage(`$(tools) Claude Multi: started builder ${b.name}`, 8000);
       onChange();
     } catch (e) {
@@ -119,11 +131,60 @@ function create(ctx, info, onChange) {
     }
   }
 
-  function markClosed(id, by) {
+  function markClosed(id, by, exitCode) {
     const b = store.readBuilder(id);
-    if (b && b.status === 'running') store.writeBuilder({ ...b, status: 'closed', closedAt: Date.now(), closedBy: by });
+    if (b && b.status === 'running') {
+      const ranMs = Date.now() - b.startedAt;
+      // A session that ends by itself within 20 seconds never got going.
+      if (by === 'ended' && ranMs < 20000) {
+        const reason = `the session exited ${Math.round(ranMs / 1000)}s after starting${exitCode !== undefined ? ` with exit code ${exitCode}` : ''}, before doing any work.`;
+        store.writeBuilder({ ...b, status: 'failed', reason, closedAt: Date.now(), closedBy: by, exitCode });
+        info(`Builder ${b.name} failed: ${reason}`);
+        vscode.window.showErrorMessage(`Claude Multi: builder "${b.name}" stopped right after starting${exitCode !== undefined ? ` (exit code ${exitCode})` : ''}.`);
+      } else {
+        store.writeBuilder({ ...b, status: 'closed', closedAt: Date.now(), closedBy: by, exitCode });
+      }
+    }
     terminals.delete(id);
     onChange();
+  }
+
+  // <project>\.claude\worktrees\<name> on branch builder/<name>, from the project's current commit.
+  function makeWorktree(root, name) {
+    const { execFileSync } = require('child_process');
+    const git = (...a) => execFileSync('git', a, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, timeout: 60000 });
+    const worktreePath = path.join(root, '.claude', 'worktrees', name);
+    const branch = `builder/${name}`;
+    try { // keep worktrees out of the project's own git status
+      const ex = path.join(root, '.git', 'info', 'exclude');
+      const text = fs.existsSync(ex) ? fs.readFileSync(ex, 'utf8') : '';
+      if (!/^\.claude\/worktrees\/?$/m.test(text)) {
+        fs.mkdirSync(path.dirname(ex), { recursive: true });
+        fs.writeFileSync(ex, text + (text && !text.endsWith('\n') ? '\n' : '') + '# Claude builder worktrees (added by Claude Multi-Project)\n.claude/worktrees/\n');
+      }
+    } catch { /* .git is not a folder: leave it */ }
+    if (fs.existsSync(path.join(worktreePath, '.git'))) return { worktreePath, branch }; // a restart of the same job
+    let hasBranch = true;
+    try { git('rev-parse', '--verify', '--quiet', `refs/heads/${branch}`); } catch { hasBranch = false; }
+    try {
+      if (hasBranch) git('worktree', 'add', worktreePath, branch);
+      else git('worktree', 'add', '-b', branch, worktreePath);
+    } catch (e) {
+      throw new Error(String(e.stderr || e.message).trim().split('\n').pop());
+    }
+    return { worktreePath, branch };
+  }
+
+  // Terminal Claude shows a welcome flow the first time it runs for a user.
+  function terminalClaudeSetUp() {
+    try { return store.readJson(path.join(require('os').homedir(), '.claude.json')).hasCompletedOnboarding === true; }
+    catch { return false; }
+  }
+
+  function setupTerminalClaude() {
+    const f = (vscode.workspace.workspaceFolders || [])[0];
+    const t = vscode.window.createTerminal({ name: 'Claude first-run setup', shellPath: claudeExe(), cwd: f ? f.uri.fsPath : undefined, iconPath: new vscode.ThemeIcon('sparkle') });
+    t.show();
   }
 
   // Only ever closes terminals this window started itself.
@@ -138,7 +199,7 @@ function create(ctx, info, onChange) {
   }
 
   ctx.subscriptions.push(vscode.window.onDidCloseTerminal((t) => {
-    for (const [id, term] of terminals) if (term === t) markClosed(id, 'ended');
+    for (const [id, term] of terminals) if (term === t) markClosed(id, 'ended', t.exitStatus ? t.exitStatus.code : undefined);
   }));
 
   // Ask about builders that have been running a long time.
@@ -206,7 +267,7 @@ function create(ctx, info, onChange) {
     };
   }
 
-  return { start, close, checkLongRunning, chooseAutoApprove, stopAll, summary, allowance };
+  return { start, close, checkLongRunning, chooseAutoApprove, stopAll, summary, allowance, setupTerminalClaude, terminalClaudeSetUp };
 }
 
 module.exports = { create };

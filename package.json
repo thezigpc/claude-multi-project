@@ -3,7 +3,7 @@
   "displayName": "Claude Multi-Project",
   "description": "Auto-opens Claude Code in chosen projects, archives every session, hands off full sessions, and manages project windows, groups and a status dashboard.",
   "publisher": "claude-multi",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "license": "MIT",
   "repository": { "type": "git", "url": "https://github.com/thezigpc/claude-multi-project.git" },
   "engines": { "vscode": "^1.90.0" },
@@ -95,6 +95,7 @@
       { "command": "claudeMulti.checkForUpdates", "title": "Check for Updates", "category": "Claude Multi" },
       { "command": "claudeMulti.builderAutoApprove", "title": "Auto-Approve Builder Sessions...", "category": "Claude Multi" },
       { "command": "claudeMulti.stopAllBuilders", "title": "Stop All Builders", "category": "Claude Multi" },
+      { "command": "claudeMulti.setupTerminalClaude", "title": "Run Terminal Claude First-Time Setup", "category": "Claude Multi" },
 
       { "command": "claudeMulti.openGroup", "title": "Open Group", "category": "Claude Multi", "icon": "$(run-all)" },
       { "command": "claudeMulti.newGroup", "title": "New Group...", "category": "Claude Multi", "icon": "$(add)" },
