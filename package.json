@@ -1,0 +1,144 @@
+{
+  "name": "claude-multi",
+  "displayName": "Claude Multi-Project",
+  "description": "Auto-opens Claude Code in chosen projects, archives every session, hands off full sessions, and manages project windows, groups and a status dashboard.",
+  "publisher": "claude-multi",
+  "version": "0.2.0",
+  "license": "UNLICENSED",
+  "engines": { "vscode": "^1.90.0" },
+  "categories": ["Other"],
+  "main": "./extension.js",
+  "activationEvents": ["onStartupFinished"],
+  "contributes": {
+    "configuration": {
+      "title": "Claude Multi",
+      "properties": {
+        "claudeMulti.backupFolder": {
+          "type": "string",
+          "default": "C:\\ClaudeArchives",
+          "scope": "application",
+          "description": "Folder that every project's Claude archive (handoffs, transcripts, ledger) and memory are copied into, one subfolder per project. Point your own backup job at it. Use the command \"Claude Multi: Choose Backup Folder\" to pick it with a dialog."
+        },
+        "claudeMulti.handoff.thresholdPercent": {
+          "type": "number",
+          "default": 70,
+          "minimum": 10,
+          "maximum": 95,
+          "scope": "application",
+          "description": "In projects with automatic handoff on, a session hands off to a fresh one when its context is this full."
+        },
+        "claudeMulti.handoff.hardLimitPercent": {
+          "type": "number",
+          "default": 90,
+          "minimum": 20,
+          "maximum": 99,
+          "scope": "application",
+          "description": "At this level a session hands off even if builders still owe it a report."
+        },
+        "claudeMulti.handoff.tokenLimit": {
+          "type": "number",
+          "default": 0,
+          "minimum": 0,
+          "scope": "application",
+          "description": "Also hand off when a session's context reaches this many tokens, whatever the percentage. 0 turns this off. Useful with 1,000,000-token models, where 70% is 700,000 tokens."
+        }
+      }
+    },
+    "viewsContainers": {
+      "activitybar": [
+        { "id": "claudeMulti", "title": "Claude Projects", "icon": "media/icon.svg" }
+      ]
+    },
+    "views": {
+      "claudeMulti": [
+        { "id": "claudeMulti.projects", "name": "Projects" },
+        { "id": "claudeMulti.sessions", "name": "Sessions in This Project" },
+        { "id": "claudeMulti.groups", "name": "Groups" }
+      ]
+    },
+    "viewsWelcome": [
+      { "view": "claudeMulti.sessions", "contents": "No Claude sessions found for this folder yet." },
+      { "view": "claudeMulti.groups", "contents": "No groups yet.\n[Save Open Windows as Group](command:claudeMulti.saveOpenWindowsAsGroup)" }
+    ],
+    "commands": [
+      { "command": "claudeMulti.refresh", "title": "Refresh", "category": "Claude Multi", "icon": "$(refresh)" },
+      { "command": "claudeMulti.showDashboard", "title": "Show Status Dashboard", "category": "Claude Multi", "icon": "$(dashboard)" },
+      { "command": "claudeMulti.editConfig", "title": "Edit Config File", "category": "Claude Multi", "icon": "$(gear)" },
+      { "command": "claudeMulti.addProjectFolder", "title": "Add Project Folder...", "category": "Claude Multi", "icon": "$(new-folder)" },
+      { "command": "claudeMulti.openClaudeHere", "title": "Open Claude in This Window", "category": "Claude Multi" },
+      { "command": "claudeMulti.toggleAutoOpenHere", "title": "Toggle Auto-Open Claude for This Project", "category": "Claude Multi" },
+
+      { "command": "claudeMulti.openProject", "title": "Open / Focus Window", "category": "Claude Multi", "icon": "$(multiple-windows)" },
+      { "command": "claudeMulti.openProjectWithClaude", "title": "Open with Claude", "category": "Claude Multi", "icon": "$(sparkle)" },
+      { "command": "claudeMulti.openClaudeInProject", "title": "Open Claude in That Window", "category": "Claude Multi", "icon": "$(sparkle)" },
+      { "command": "claudeMulti.enableAutoOpen", "title": "Auto-Open Claude: Turn On", "category": "Claude Multi" },
+      { "command": "claudeMulti.disableAutoOpen", "title": "Auto-Open Claude: Turn Off", "category": "Claude Multi" },
+      { "command": "claudeMulti.enableHandoff", "title": "Automatic Handoff: Turn On", "category": "Claude Multi" },
+      { "command": "claudeMulti.disableHandoff", "title": "Automatic Handoff: Turn Off", "category": "Claude Multi" },
+      { "command": "claudeMulti.setLabel", "title": "Set Session Name Prefix...", "category": "Claude Multi" },
+      { "command": "claudeMulti.addToGroup", "title": "Add to Group...", "category": "Claude Multi" },
+
+      { "command": "claudeMulti.renameSession", "title": "Rename Session...", "category": "Claude Multi", "icon": "$(edit)" },
+      { "command": "claudeMulti.openSession", "title": "Open Session in a Claude Tab", "category": "Claude Multi", "icon": "$(play)" },
+      { "command": "claudeMulti.openSessionTranscript", "title": "Open Archived Transcript", "category": "Claude Multi", "icon": "$(book)" },
+      { "command": "claudeMulti.openLedger", "title": "Open Session Ledger", "category": "Claude Multi", "icon": "$(list-unordered)" },
+      { "command": "claudeMulti.chooseBackupFolder", "title": "Choose Backup Folder...", "category": "Claude Multi" },
+      { "command": "claudeMulti.backupNow", "title": "Copy All Archives to Backup Folder Now", "category": "Claude Multi" },
+      { "command": "claudeMulti.installHooks", "title": "Install / Repair Claude Hooks", "category": "Claude Multi" },
+
+      { "command": "claudeMulti.openGroup", "title": "Open Group", "category": "Claude Multi", "icon": "$(run-all)" },
+      { "command": "claudeMulti.newGroup", "title": "New Group...", "category": "Claude Multi", "icon": "$(add)" },
+      { "command": "claudeMulti.saveOpenWindowsAsGroup", "title": "Save Open Windows as Group...", "category": "Claude Multi", "icon": "$(save-all)" },
+      { "command": "claudeMulti.deleteGroup", "title": "Delete Group", "category": "Claude Multi", "icon": "$(trash)" },
+      { "command": "claudeMulti.removeFromGroup", "title": "Remove from Group", "category": "Claude Multi", "icon": "$(close)" }
+    ],
+    "menus": {
+      "view/title": [
+        { "command": "claudeMulti.showDashboard", "when": "view == claudeMulti.projects", "group": "navigation@1" },
+        { "command": "claudeMulti.addProjectFolder", "when": "view == claudeMulti.projects", "group": "navigation@2" },
+        { "command": "claudeMulti.refresh", "when": "view == claudeMulti.projects", "group": "navigation@3" },
+        { "command": "claudeMulti.editConfig", "when": "view == claudeMulti.projects", "group": "navigation@4" },
+        { "command": "claudeMulti.openLedger", "when": "view == claudeMulti.sessions", "group": "navigation@1" },
+        { "command": "claudeMulti.refresh", "when": "view == claudeMulti.sessions", "group": "navigation@2" },
+        { "command": "claudeMulti.newGroup", "when": "view == claudeMulti.groups", "group": "navigation@1" },
+        { "command": "claudeMulti.saveOpenWindowsAsGroup", "when": "view == claudeMulti.groups", "group": "navigation@2" }
+      ],
+      "view/item/context": [
+        { "command": "claudeMulti.openProject", "when": "viewItem =~ /^(project|member)/", "group": "inline@1" },
+        { "command": "claudeMulti.openClaudeInProject", "when": "viewItem =~ /^(project|member).*;open;/", "group": "inline@2" },
+        { "command": "claudeMulti.openProject", "when": "viewItem =~ /^(project|member)/", "group": "1_open@1" },
+        { "command": "claudeMulti.openProjectWithClaude", "when": "viewItem =~ /^(project|member)/", "group": "1_open@2" },
+        { "command": "claudeMulti.enableAutoOpen", "when": "viewItem =~ /^(project|member).*;auto-off;/", "group": "2_auto@1" },
+        { "command": "claudeMulti.disableAutoOpen", "when": "viewItem =~ /^(project|member).*;auto-on;/", "group": "2_auto@1" },
+        { "command": "claudeMulti.enableHandoff", "when": "viewItem =~ /^(project|member).*;handoff-off;/", "group": "2_auto@2" },
+        { "command": "claudeMulti.disableHandoff", "when": "viewItem =~ /^(project|member).*;handoff-on;/", "group": "2_auto@2" },
+        { "command": "claudeMulti.setLabel", "when": "viewItem =~ /^(project|member)/", "group": "2_auto@3" },
+        { "command": "claudeMulti.addToGroup", "when": "viewItem =~ /^(project|member)/", "group": "3_group@1" },
+        { "command": "claudeMulti.removeFromGroup", "when": "viewItem =~ /^member/", "group": "3_group@2" },
+        { "command": "claudeMulti.removeFromGroup", "when": "viewItem =~ /^member/", "group": "inline@3" },
+        { "command": "claudeMulti.openGroup", "when": "viewItem == group", "group": "inline@1" },
+        { "command": "claudeMulti.deleteGroup", "when": "viewItem == group", "group": "inline@2" },
+        { "command": "claudeMulti.openGroup", "when": "viewItem == group", "group": "1@1" },
+        { "command": "claudeMulti.deleteGroup", "when": "viewItem == group", "group": "1@2" },
+        { "command": "claudeMulti.renameSession", "when": "viewItem =~ /^session/", "group": "inline@1" },
+        { "command": "claudeMulti.openSessionTranscript", "when": "viewItem =~ /^session/", "group": "inline@2" },
+        { "command": "claudeMulti.renameSession", "when": "viewItem =~ /^session/", "group": "1@1" },
+        { "command": "claudeMulti.openSession", "when": "viewItem =~ /^session/", "group": "1@2" },
+        { "command": "claudeMulti.openSessionTranscript", "when": "viewItem =~ /^session/", "group": "1@3" }
+      ],
+      "commandPalette": [
+        { "command": "claudeMulti.openProject", "when": "false" },
+        { "command": "claudeMulti.openProjectWithClaude", "when": "false" },
+        { "command": "claudeMulti.openClaudeInProject", "when": "false" },
+        { "command": "claudeMulti.enableAutoOpen", "when": "false" },
+        { "command": "claudeMulti.disableAutoOpen", "when": "false" },
+        { "command": "claudeMulti.addToGroup", "when": "false" },
+        { "command": "claudeMulti.deleteGroup", "when": "false" },
+        { "command": "claudeMulti.removeFromGroup", "when": "false" },
+        { "command": "claudeMulti.renameSession", "when": "false" },
+        { "command": "claudeMulti.openSession", "when": "false" },
+        { "command": "claudeMulti.openSessionTranscript", "when": "false" }
+      ]
+    }
+  }
+}

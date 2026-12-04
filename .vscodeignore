@@ -1,0 +1,6 @@
+*.vsix
+.vscode/**
+.claude-archive/**
+.claude/**
+.git/**
+.gitignore

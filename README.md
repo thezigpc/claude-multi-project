@@ -1,0 +1,130 @@
+# Claude Multi-Project
+
+A local VS Code extension, a set of Claude Code hooks and a PowerShell launcher for working on many projects with Claude Code.
+
+## What it does
+
+- **Opens Claude automatically.** In projects on the auto-open list, the extension opens a Claude Code editor tab a few seconds after the window starts, if one isn't already open. It retries up to 4 times and tells you if it still fails.
+- **Archives every session.** Each time a Claude session finishes a reply, its full transcript is copied into the project's `.claude-archive` folder, with a readable Markdown version and a ledger index. This costs no tokens.
+- **Hands off full sessions.** In projects where you turn it on, a planner session whose context is 70% full writes a handoff, updates memory and starts a fresh replacement session. `/handoff` does the same on demand in any session.
+- **Sessions view with rename.** Lists the current project's sessions with model, context level and last activity. Rename any of them.
+- **Projects sidebar, groups and dashboard.** Open or switch to any project window, open saved groups of projects, and see every window and session at a glance.
+- **Backup folder.** Each project's archive and memory are copied to one folder (default `C:\ClaudeArchives`) for your own backup job.
+
+## Requirements
+
+- Windows, VS Code 1.90 or later, and the Claude Code extension.
+- Node.js on the PATH. Claude Code runs the hooks with `node`.
+
+## Install on a machine
+
+1. Download `claude-multi.vsix` from the latest release of this repository.
+2. Install it:
+
+   ```powershell
+   code --install-extension .\claude-multi.vsix --force
+   ```
+
+3. Open or reload a VS Code window. The extension offers **Install Hooks**; accept it. You can also run **Claude Multi: Install / Repair Claude Hooks** at any time.
+4. Open `%USERPROFILE%\.claude-multi\config.json` (gear icon on the sidebar) and set `projectRoots` to where your projects live.
+
+Step 3 copies the scripts to `%USERPROFILE%\.claude-multi\bin`, adds three hooks to `%USERPROFILE%\.claude\settings.json` (a backup is saved beside it), sets Claude to keep its transcripts for 10 years if you have not set a period, and writes the `/handoff` command and a `claude-multi` skill so Claude sessions on that machine know how to use all this.
+
+Each machine keeps its own state, archive and backup folder. Sessions on different machines reach each other with Claude Code's own cross-session messages.
+
+## Build from source
+
+```powershell
+git clone <this repository>
+cd claude-multi-project
+npx --yes @vscode/vsce package --skip-license --allow-missing-repository -o claude-multi.vsix
+code --install-extension .\claude-multi.vsix --force
+node core\install.js
+```
+
+Then run **Developer: Reload Window** in windows that are already open.
+
+## Everyday use
+
+| To do this | Do this |
+|---|---|
+| Turn auto-open on or off | Right-click the project and choose **Auto-Open Claude: Turn On/Off**, or click `Auto-Claude` in the status bar |
+| Turn automatic handoff on or off | Right-click the project and choose **Automatic Handoff: Turn On/Off** |
+| Hand off a session now | Type `/handoff` in that session |
+| Set a project's session name prefix | Right-click the project and choose **Set Session Name Prefix...** |
+| Rename a session | Click the pencil on it in **Sessions in This Project** |
+| Read an old session | Click the book icon on it, or open the ledger from the Sessions title bar |
+| Resume an old session | Right-click it and choose **Open Session in a Claude Tab** |
+| Change the backup folder | Run **Claude Multi: Choose Backup Folder...**, or change it in Settings under "Claude Multi" |
+| Open a group | Click ▶ on the group, or run **Claude Multi: Open Group** |
+| See everything | Run **Claude Multi: Show Status Dashboard** |
+
+## The archive
+
+```
+<project>\.claude-archive\
+  INDEX.md                              ledger: every session and job, newest first
+  index.json                            the same, for scripts
+  sessions\2026-12-04_MyProject-Opus_1a2b3c4d\
+    transcript.jsonl                    complete transcript
+    transcript.md                       prompts, replies, one line per tool call
+    handoff.md                          present after a handoff
+  jobs\2026-12-04_fix-login\
+    handoff.md                          planner's instructions to a builder
+    report.md                           builder's report
+```
+
+- The folder is listed in `.git\info\exclude`, so git ignores it without any committed file changing.
+- Transcripts contain everything the session saw, including any secrets it read. Keep the folder out of anything that copies the whole project, such as deploy scripts or zips.
+- The backup folder gets `<backup>\<project>\archive` and `<backup>\<project>\memory`. Files are copied when they change. Nothing is deleted from the backup.
+
+## Handoffs
+
+- **Automatic:** only in projects where it is turned on, only when a session finishes a reply, and never for sessions whose name matches `handoff.skipNamePattern` (by default names containing Sonnet, Haiku or builder).
+- **Threshold:** 70% of the model's context window. The window is the auto-compact window set for that model in Claude's settings (`modelSettings`). `handoff.tokenLimit` adds a limit in tokens, which is useful with 1,000,000-token models.
+- **Waiting for builders:** a session that still expects reports can defer. It is asked again after 5 more points, and at 90% it hands off anyway.
+- **The replacement** opens as a Claude tab named `Prefix-Model-date`, reads the handoff, and waits for your go-ahead. The old tab stays open.
+
+## Builder jobs
+
+A planner runs `node "%USERPROFILE%\.claude-multi\bin\hooks\cm.js" job-new <topic>` to get a job folder, writes the builder's handoff there, and marks it finished with `job-status <folder> done`. Jobs are listed in the ledger.
+
+## Launcher (outside VS Code)
+
+```powershell
+.\launcher\claude-multi.ps1                    # menu
+.\launcher\claude-multi.ps1 -Group Frontend
+.\launcher\claude-multi.ps1 -AutoOpen          # every auto-open project
+.\launcher\claude-multi.ps1 -Status
+.\launcher\claude-multi.ps1 -CreateShortcuts   # one desktop shortcut per group
+```
+
+## Config
+
+`%USERPROFILE%\.claude-multi\config.json` (gear icon on the sidebar). The backup folder and handoff levels can also be set in VS Code Settings under "Claude Multi".
+
+```json
+{
+  "projectRoots": ["C:\\CodeProjects"],
+  "extraProjects": ["C:\\Work\\OtherApp"],
+  "exclude": ["^_", "^\\.", "^New folder"],
+  "autoOpen": ["C:\\CodeProjects\\MyApp"],
+  "groups": { "Frontend": ["C:\\CodeProjects\\WebApp"] },
+  "labels": { "C:\\CodeProjects\\MobileApp": "MobileApp" },
+  "backupRoot": "C:\\ClaudeArchives",
+  "handoff": {
+    "projects": ["C:\\CodeProjects\\MyProject"],
+    "thresholdPct": 70,
+    "hardPct": 90,
+    "tokenLimit": 0,
+    "skipNamePattern": "sonn?et|haiku|builder"
+  }
+}
+```
+
+## How it works
+
+- Each window writes a status file to `.claude-multi\windows\` every 3 seconds. The sidebar, dashboard and launcher read those files.
+- Requests to a window (open Claude, start a session) are files in `.claude-multi\requests\`, picked up within 3 seconds or at startup.
+- Claude Code runs `bin\hooks\hook.js` on Stop, SessionEnd and PreCompact. It archives the transcript, records the session's context level in `.claude-multi\sessions\`, and on Stop may ask the session to hand off. Errors go to `.claude-multi\hook.log` and never interrupt a session.
+- Logs for the extension are in **Output → Claude Multi**.
