@@ -4,7 +4,7 @@
   "description": "Auto-opens Claude Code in chosen projects, archives every session, hands off full sessions, and manages project windows, groups and a status dashboard.",
   "publisher": "claude-multi",
   "version": "0.2.0",
-  "license": "UNLICENSED",
+  "license": "MIT",
   "engines": { "vscode": "^1.90.0" },
   "categories": ["Other"],
   "main": "./extension.js",
