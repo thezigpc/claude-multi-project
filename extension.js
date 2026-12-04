@@ -779,7 +779,17 @@ function activate(ctx) {
   // Take a session out of the project's list. Its archive copy and ledger entry stay,
   // and the original goes to a holding folder instead of being deleted.
   cmd('claudeMulti.removeSession', async (item) => {
-    if (!item || !item.meta) return;
+    if (!item || !item.meta) {
+      // Run from the command palette or the view's title bar: ask which session.
+      const f = folders()[0];
+      const list = f ? projectSessions(f) : [];
+      if (!list.length) { vscode.window.showInformationMessage('No Claude sessions found for this folder.'); return; }
+      const pick = await vscode.window.showQuickPick(
+        list.map((s) => ({ label: s.displayName, description: `${s.modelLabel} · ${s.turns} prompts · last active ${ago(s.mtimeMs)}`, meta: s })),
+        { placeHolder: 'Remove which session from this project?' });
+      if (!pick) return;
+      item = { meta: pick.meta };
+    }
     const m = item.meta;
     const fsx = require('fs');
     if (Date.now() - m.mtimeMs < 2 * 60 * 1000) {
