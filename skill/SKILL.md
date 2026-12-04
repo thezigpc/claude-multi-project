@@ -40,21 +40,22 @@ If builders or other sessions still owe you a report and the hook asked for the 
 
 A builder is a throwaway session started for one job and closed afterwards. Do not rely on a standing builder session.
 
-1. `job-new <topic>` creates `<project>/.claude-archive/jobs/<date>_<topic>/` and prints the paths.
+1. `job-new <topic>` creates `<project>/.claude-archive/jobs/<date>_<topic>/` and prints the paths. In the commands below, `<folder>` is that folder: its name (`<date>_<topic>`) or its full path.
 2. Write the builder's instructions to that folder's `handoff.md`. Use absolute paths in it: the builder usually works in its own git worktree (`<project>/.claude/worktrees/<topic>`, branch `builder/<topic>`, made from the project's current commit), where `.claude-archive` does not exist. Commit anything the builder needs before you start it. Say what to build, how to test, and what is out of scope.
 3. `job-start <folder>` asks the extension to start the builder. It runs headless: in the background, with no chat tab, named `<Prefix>-<Model>-<topic>`, with a first prompt that points at the handoff. The user can watch it in a viewer panel. Options: `--model sonnet` (default), `--mode auto` (default; others: `acceptEdits`, `bypassPermissions`, `dontAsk`, `plan`, `manual`), `--no-worktree` to work in the project folder itself.
 4. The command waits about a minute and prints one of these:
    - **Builder started**: go to step 5.
-   - **Waiting for the user's approval**: a dialog is open in VS Code. Do not send another `job-start`. Tell the user, carry on with other work, and check `builder-status` later.
+   - **Waiting for the user's approval**: a dialog is open in VS Code. Do not send another `job-start`. Tell the user, then go to step 5: `job-wait` also waits for the approval.
    - **Builder NOT started**: the user declined. Do not retry unless the user asks. Tell the user, and offer to do the job yourself or with a subagent (Agent tool).
    - **Builder FAILED**: it ended with an error. Tell the user what was printed. You may try once with `--no-worktree`; do not loop.
-5. Run `job-wait <folder>` **as a background command** (Bash with `run_in_background`). The builder cannot message you; this command is how you hear from it. It ends when the builder finishes its turn and prints the builder's final reply, the report path and where the work is. You are re-invoked when it ends, so do not poll.
+5. Run `job-wait <folder>` **as a background command** (Bash with `run_in_background`). The builder cannot message you; this command is how you hear from it. It ends when the builder finishes its turn and prints the builder's final reply, the report path and where the work is. You are re-invoked when it ends, so do not poll. If you are a non-interactive session that cannot be re-invoked, run it in the foreground with a long command timeout; if it times out, running it again is safe.
 6. Review the branch and `report.md`. If something needs changing, `job-send <folder> "<message>"` and then `job-wait` again in the background. The builder keeps its context until the job is closed.
-7. `job-status <folder> done` (or `rejected`, `cancelled`) records the outcome and closes the builder. Its transcript is in the ledger, and its worktree and branch stay for you to merge or remove.
+7. `job-status <folder> done` (or `rejected`, `cancelled`) records the outcome and closes the builder. Its transcript is in the ledger, and its worktree and branch stay for you to merge. When you no longer need them: `git worktree remove <worktree path>` and `git branch -D builder/<topic>` (both printed by `job-start`). For a job that only reads, `--no-worktree` avoids them.
 
 `builder-status` lists this project's builders with status, cost and whether each report is written.
 
 What a builder can and cannot do:
+- Its first prompt tells it to commit its work on its `builder/` branch unless your handoff says not to, and never to push, merge or release. Where the handoff and that prompt differ, the handoff wins.
 - Nobody attends it. It cannot ask questions or get an approval mid-job, so write the handoff to be complete: exact goal, how to test, what is out of scope, what to do if blocked.
 - In `auto` mode Claude's safety classifier decides each command, and refused commands are reported back to you in its final reply. In `acceptEdits` it can edit files but most shell commands are refused, so it cannot run tests.
 - With `--no-worktree` it shares your working folder. It may switch branches there; check `git status` and the current branch before you continue your own work.

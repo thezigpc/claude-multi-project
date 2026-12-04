@@ -169,10 +169,14 @@ function create(ctx, info, onChange) {
         ];
         if (admin) lines.push('', 'WARNING: this VS Code window is running as administrator, so the builder would have administrator rights.');
         if (auto && fsafe.reasons.length) lines.push('', `Auto-approve is paused: ${fsafe.reasons.join('; ')}.`);
+        // The second button is offered only when nothing is holding auto-approve back.
+        const canStopAsking = !auto && !admin;
+        const STOP_ASKING = 'Allow and Stop Asking...';
         const pick = await vscode.window.showWarningMessage(
-          `Start builder session "${b.name}"?`, { modal: true, detail: lines.join('\n') }, 'Allow');
-        if (pick !== 'Allow') { refuse(b, 'the user declined the request in VS Code.'); return; }
+          `Start builder session "${b.name}"?`, { modal: true, detail: lines.join('\n') }, 'Allow', ...(canStopAsking ? [STOP_ASKING] : []));
+        if (pick !== 'Allow' && pick !== STOP_ASKING) { refuse(b, 'the user declined the request in VS Code.'); return; }
         approvedBy = 'user';
+        if (pick === STOP_ASKING) setTimeout(() => chooseAutoApprove(), 300); // pick how long, after this one starts
       }
 
       const fresh = store.readBuilder(id);
@@ -230,7 +234,11 @@ function create(ctx, info, onChange) {
   function close(req) {
     for (const b of store.readBuilders()) {
       const mine = req.all ? (b.status === 'running' || b.status === 'finished' || b.status === 'failed') : b.id === req.builderId;
-      if (!mine || b.status === 'closed' || b.status === 'refused') continue;
+      if (!mine || b.status === 'refused') continue;
+      if (b.status === 'closed') { // already marked by the planner's command: just stop its process
+        if (procs.has(b.id)) { stopTurn(b.id, 'Job closed by the planner.'); pushViewer(b.id); }
+        continue;
+      }
       if (b.status === 'running' && b.ownerPid !== process.pid && store.pidAlive(b.ownerPid)) continue; // its own window handles it
       store.writeBuilder({ ...b, status: 'closed', closedAt: Date.now(), closedBy: req.all ? 'stop-all' : 'planner', queued: [] });
       if (procs.has(b.id)) stopTurn(b.id, req.all ? 'Stopped by Stop All Builders.' : 'Job closed by the planner.');

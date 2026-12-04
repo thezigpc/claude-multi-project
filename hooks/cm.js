@@ -18,6 +18,10 @@ const handoff = require('./handoff');
 const args = process.argv.slice(2);
 const cmd = args[0];
 const flag = (name) => { const i = args.indexOf(`--${name}`); return i >= 0 ? args[i + 1] : undefined; };
+// A job is named by its folder; accept the folder's full path as well as its name.
+if (/^job-(start|wait|send|status)$/.test(cmd || '') && args[1] && !args[1].startsWith('--')) {
+  args[1] = path.basename(args[1].replace(/[\\/]+$/, ''));
+}
 
 function fail(msg) { process.stderr.write(`cm: ${msg}\n`); process.exit(1); }
 
@@ -101,7 +105,11 @@ try {
     let closing = '';
     if (/^(done|rejected|cancelled|canceled|closed)$/i.test(status)) {
       const open = store.readBuilders().filter((b) => b.jobFolder === folder && ['running', 'finished', 'failed'].includes(b.status) && store.samePath(b.root, res.root));
-      for (const b of open) store.queueRequest(b.folder, { action: 'closeBuilder', builderId: b.id });
+      for (const b of open) {
+        // Mark it closed here, so status is right at once; the window stops its process if one is running.
+        store.writeBuilder({ ...b, status: 'closed', closedAt: Date.now(), closedBy: 'planner', queued: [], messagePendingAt: 0 });
+        store.queueRequest(b.folder, { action: 'closeBuilder', builderId: b.id });
+      }
       if (open.length) closing = ` Closing builder session ${open.map((b) => b.name).join(', ')}.`;
     }
     process.stdout.write(`Job ${folder}: ${status}.${closing}\n`);
@@ -138,7 +146,7 @@ try {
     const prompt = [
       `You are a builder session named ${name}, started for one job by the planner session named ${planner} in the project ${res.label}.`,
       `Read your instructions first: ${handoffFile}`,
-      'Follow them exactly. If you start in a git worktree on a branch whose name begins with builder/, commit your work on that branch; otherwise create a branch first. Do not push, merge or release.',
+      'Follow them exactly; where they differ from this message, they win. Unless they say not to commit: if you start in a git worktree on a branch whose name begins with builder/, commit your work on that branch, otherwise create a branch first. Never push, merge or release.',
       'You run unattended: nobody can answer questions or approve anything while you work. If the instructions are wrong or unclear, or a command you need is refused, do not guess and do not work around it: stop and say so.',
       `When you are finished, or blocked, write your report to: ${reportFile}`,
       'Then end with a short final reply for the planner: what you did, what you tested and the result, the branch and commits, and anything the planner must know or decide. The planner reads that reply, reviews your work, and may send follow-up messages.'
