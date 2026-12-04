@@ -108,7 +108,7 @@ function create(ctx, info, onChange) {
   function beginTurn(id, prompt, resume) {
     const b = store.readBuilder(id);
     if (!b) return;
-    store.writeBuilder({ ...b, status: 'running', ownerPid: process.pid, turnStartedAt: Date.now(), lastNoticeAt: 0, reason: '' });
+    store.writeBuilder({ ...b, status: 'running', ownerPid: process.pid, turnStartedAt: Date.now(), lastNoticeAt: 0, reason: '', messagePendingAt: 0 });
     const handle = headless.runTurn({
       exe: claudeExe(), cwd: b.cwd, sessionId: b.sessionId, resume,
       model: b.model, name: b.name, mode: b.mode, prompt, logFile: logFile(id),
@@ -129,6 +129,7 @@ function create(ctx, info, onChange) {
         next.reason = r.ok ? '' : (r.error || 'the session ended with an error.');
         const queued = (cur.queued || []).slice();
         next.queued = [];
+        if (queued.length && next.status === 'finished') next.messagePendingAt = Date.now(); // its next turn starts right below
         store.writeBuilder(next);
         info(`Builder ${cur.name} turn ${next.turns} ${next.status}${r.ok ? '' : `: ${next.reason}`} ($${(r.costUsd || 0).toFixed(2)}).`);
         if (!r.ok && !r.killed) vscode.window.showErrorMessage(`Claude Multi: builder "${cur.name}" failed: ${next.reason.slice(0, 160)}`, 'Show').then((p) => { if (p === 'Show') openViewer(id); });

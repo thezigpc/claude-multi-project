@@ -202,10 +202,16 @@ try {
     let b = find();
     if (!b) fail(`no builder has been started for job "${folder}".`);
     const end = Date.now() + Math.min(Math.max(Number(flag('minutes')) || 120, 1), 600) * 60000;
-    const working = (x) => x.status === 'pending' || (x.status === 'running' && store.pidAlive(x.ownerPid));
+    // A message sent with job-send counts as work in progress until the window has started its turn.
+    const unsent = (x) => !!x.messagePendingAt && Date.now() - x.messagePendingAt < 90000;
+    const working = (x) => x.status === 'pending' || (x.status === 'running' && store.pidAlive(x.ownerPid)) || unsent(x);
     while (working(b) && Date.now() < end) {
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2000);
       b = store.readBuilder(b.id) || b;
+    }
+    if (b.messagePendingAt && b.status !== 'closed') {
+      process.stdout.write(`Your last message to ${b.name} was NOT picked up within 90 seconds: the project's VS Code window may be closed or busy. Tell the user, then send it again with job-send.\n`);
+      process.exit(2);
     }
     const mins = b.turnStartedAt ? Math.max(1, Math.round(((b.endedAt || Date.now()) - b.turnStartedAt) / 60000)) : 0;
     const where = b.worktreePath ? `worktree ${b.worktreePath}, branch ${b.branch}` : `folder ${b.cwd || b.folder}`;
@@ -235,7 +241,9 @@ try {
     if (b.status === 'closed') fail('this job is closed, so its builder takes no more messages. Start a new job for further work.');
     const win = store.windowFor(store.readHeartbeats(), b.folder);
     if (!win || !win.version) fail(`no VS Code window with a current Claude Multi-Project extension is open on ${b.folder}. Ask the user to open or reload it.`);
-    store.queueRequest(b.folder, { action: 'builderMessage', builderId: b.id, message: text, from: 'planner', ttlMs: 30 * 60 * 1000 });
+    store.queueRequest(b.folder, { action: 'builderMessage', builderId: b.id, message: text, from: 'planner', ttlMs: 90000 });
+    const latest = store.readBuilder(b.id) || b;
+    store.writeBuilder({ ...latest, messagePendingAt: Date.now() }); // cleared when its turn starts
     process.stdout.write(`Message queued for ${b.name}. It starts working on it within a few seconds${b.status === 'running' ? ' after it finishes its current turn' : ''}.\nNEXT: run as a background command:  node "${handoff.CM}" job-wait ${folder}\n`);
   } else if (cmd === 'builder-status') {
     const { res } = current();
